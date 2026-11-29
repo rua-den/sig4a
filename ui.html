@@ -148,8 +148,27 @@ textarea:focus{outline:0;border-color:var(--accent)}
 .toolpanel{display:none}.toolpanel.on{display:block}.overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.tile{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:12px;color:var(--fg);font:inherit;cursor:pointer}.tile:hover,.tile:focus-visible{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 35%,transparent)}.tile b{display:block;color:var(--accent);font-size:14px}.tile .tile-hotkey{display:block;color:var(--fg);margin-bottom:3px}.tile span,.hint{color:var(--dim);font-size:12px}.toolgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.toolgrid label{grid-column:1/-1}.toolgrid textarea{min-height:90px}.ai-prompts{margin-top:12px}.ai-prompts textarea{min-height:75px}.toolactions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.result{white-space:pre-wrap;user-select:text;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:9px;margin-top:10px;min-height:42px}.result[contenteditable]{cursor:text}.result[data-placeholder]:empty::before{content:attr(data-placeholder);color:var(--dim);pointer-events:none}.text-status{margin:7px 0 4px;overflow-wrap:anywhere}.modelcard{border:1px solid var(--line);padding:10px;border-radius:6px;margin-top:8px}.modelcard code{color:var(--accent);user-select:text}.ocr-preview{display:none;max-width:100%;max-height:180px;margin-top:8px;border:1px solid var(--line);border-radius:5px}.ocr-preview.on{display:block}@media (max-width:640px){.toolgrid{grid-template-columns:1fr}}
 #live-check-meter{display:block;width:100%;height:16px;accent-color:var(--accent)}
 #live-check-sample{font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere}
-#live-readout{min-height:78px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px}
-#live-vi{font:18px/1.45 system-ui,"Segoe UI",sans-serif;color:var(--fg);border-left:3px solid var(--accent);padding-left:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+#tool-live .live-workspace{padding:18px;font-family:system-ui,"Segoe UI",sans-serif}
+.live-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 16px}
+.live-head h2{font-size:23px;line-height:1.2;font-weight:700;letter-spacing:-.02em}
+.live-kicker{color:var(--dim);font:650 11px/1.3 system-ui;letter-spacing:.12em;text-transform:uppercase;margin-bottom:4px}
+.live-source-badge{font-size:13px;color:var(--fg);border:1px solid var(--line);padding:4px 9px;border-radius:20px}
+.live-primary-actions{align-items:center;margin-top:14px}.live-primary-actions .b{min-height:40px;padding-inline:13px}
+.live-caption-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+.live-caption-card{min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.live-caption-card h3{display:flex;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);font-size:14px}
+.live-caption-code{font:700 11px/1.4 system-ui;letter-spacing:.07em;color:var(--fg);background:var(--sel);border-radius:4px;padding:2px 5px}
+.live-caption-card[lang=vi] .live-caption-code{color:var(--accent)}
+.live-stream{height:clamp(150px,36vh,440px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:2px 12px 10px;color:var(--fg);user-select:text;overflow-wrap:anywhere;font-size:16px;line-height:1.55}
+.live-stream:empty::before{content:attr(data-placeholder);display:block;margin-top:12px;color:var(--dim);font-size:14px}
+.live-stream:focus-visible,.live-settings summary:focus-visible,#tool-live button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.live-line{display:grid;grid-template-columns:3.5ch minmax(0,1fr);gap:9px;border-bottom:1px solid var(--line);padding:9px 0;white-space:pre-wrap}
+.live-seq{font-size:11px;line-height:2.2;color:var(--dim);font-variant-numeric:tabular-nums}
+.live-line[data-pending=true] .live-line-text{color:var(--dim);font-size:14px}
+.live-settings{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.live-settings summary{cursor:pointer;width:fit-content;padding:6px 6px 6px 0;color:var(--fg);font-weight:600}
+#live-status{margin:5px 0;color:var(--dim);font-size:13px}
+@media (max-width:600px){#tool-live .live-workspace{padding:12px}.live-caption-grid{grid-template-columns:minmax(0,1fr);gap:9px}.live-stream{height:clamp(118px,23vh,280px)}}
 .live-source-controls{display:grid;grid-template-columns:repeat(2,minmax(180px,420px));gap:8px 12px;margin-top:8px}.live-source-controls .live-source-hint{grid-column:1/-1;margin:0}@media (max-width:640px){.live-source-controls{grid-template-columns:1fr}}
 .live-options label,#live-consent-row{display:inline-flex;flex-direction:row;align-items:center;gap:7px;flex-wrap:wrap;color:var(--fg);font-size:13px}.live-options input,#live-consent-row input{width:auto;flex:none;accent-color:var(--accent)}
 #live-lamp[data-listening="true"]{color:#72d69b;font-weight:700}
@@ -177,11 +196,8 @@ textarea:focus{outline:0;border-color:var(--accent)}
  <section class="toolpanel" id="tool-ocr"><div class="box"><div class="lbl">OCR</div><p class="hint">Dán ảnh trực tiếp hoặc chụp vùng bằng nút bên dưới. Chỉ nhận PNG, JPEG, WebP (tối đa 6 MB).</p><textarea id="ocr-in" readonly placeholder="Chưa có ảnh — hãy dán ảnh hoặc chụp một vùng màn hình..." style="min-height:56px;margin-top:8px"></textarea><img id="ocr-preview" class="ocr-preview" alt="Xem trước ảnh OCR"><div class="toolactions"><button class="b" id="ocr-capture" onclick="captureOcr()">Chụp vùng màn hình</button><button class="b" id="ocr-remove" onclick="removeOcr()" disabled>Xoá ảnh</button><button class="b p" id="ocr-run" onclick="runTool('ocr')" disabled>Nhận chữ</button><button class="b" id="ocr-copy" onclick="copyResult('ocr-out')" disabled>Sao chép</button><button class="b" data-quick-translate onclick="translateOcr()" disabled>Dịch</button></div><span class="hint" id="ocr-status" role="status">Chưa có ảnh.</span><button hidden class="b" id="ocr-recovery" onclick="openAiRecovery('ocr')">Cài đặt Local AI</button><div class="result" id="ocr-out" contenteditable="true" role="textbox" aria-label="Kết quả OCR">Kết quả OCR sẽ hiển thị ở đây.</div><section class="ocr-inline" id="ocr-inline" aria-label="Bản dịch tiếng Việt" hidden><div class="lbl">Bản dịch tiếng Việt</div><div class="result" id="ocr-translation-out" tabindex="0" role="status"></div><div class="toolactions"><button class="b" id="ocr-translation-copy" onclick="copyResult('ocr-translation-out')" disabled>Sao chép bản dịch</button></div></section></div></section>
  <section class="toolpanel" id="tool-localai"><div class="box"><div class="lbl">LOCAL AI</div><label>Endpoint loopback<input id="ai-endpoint" type="text" value="http://127.0.0.1:11434"></label><label style="max-width:240px;margin-top:8px">Backend<select id="ai-backend"><option value="ollama">Ollama</option><option value="llama_cpp">llama.cpp server</option></select></label><label style="max-width:420px;margin-top:8px">Model<input id="ai-model" list="ai-models" value="gemma4:e2b" autocomplete="off"><datalist id="ai-models"></datalist></label><div class="modelcard"><b>Gemma 4 E2B</b><br><span class="hint">Local Ollama mặc định trên <code>127.0.0.1:11434</code>. llama.cpp chọn ID thực từ <code>/v1/models</code>; khởi chạy server ngoài với listen loopback và model path phù hợp.</span></div><section id="ai-setup" class="modelcard" hidden><b>Cài Local AI trên Windows</b><p class="hint">Chỉ cài phần còn thiếu. Ollama chính thức (Ollama Inc.) từ Microsoft WinGet cần ít nhất khoảng 4 GB sau khi cài; trình cài có thể thêm Ollama vào chương trình tự khởi động cùng Windows. Gemma 4 E2B từ kho Ollama tải khoảng 4,6 GB nếu chưa có; kích thước có thể thay đổi theo tag. Thư mục model có thể nằm trên ổ khác. Cần mạng và đĩa trống. Không gửi văn bản hay ảnh của bạn, không đổi model đang chọn.</p><div class="toolactions"><button class="b" id="ai-setup-start" onclick="startAiSetup()">Cài phần còn thiếu</button><button class="b" id="ai-setup-cancel" onclick="cancelAiSetup()" hidden>Hủy cài đặt</button><button class="b" id="ai-setup-apply" onclick="applyAiSetup()" hidden>Chọn preset Gemma 4 E2B</button></div><div id="ai-setup-status" role="status" class="hint"></div></section><div class="ai-prompts"><b>Prompt tùy chỉnh</b><p class="hint">Chỉ gửi tới model local đã chọn. Dùng {text} để chèn nội dung; prompt dịch cần có cả {target}. Mỗi prompt tối đa 8 KB.</p><label>Grammar<textarea id="ai-prompt-grammar" spellcheck="false"></textarea></label><label>Dịch<textarea id="ai-prompt-translation" spellcheck="false"></textarea></label><label>OCR<textarea id="ai-prompt-ocr" spellcheck="false"></textarea></label><div class="toolactions"><button class="b" id="ai-prompt-reset" type="button">Khôi phục prompt mặc định</button></div></div><div class="toolactions"><button class="b" id="ai-check" onclick="checkAi()">Kiểm tra thành phần</button><button class="b" id="model-list" onclick="listModels()">Lấy model</button><button class="b" id="ai-test" onclick="testAi()">Thử model với ảnh mẫu</button><button class="b p" id="ai-save" onclick="saveAi()">Lưu Local AI</button></div><div class="modelcard" id="ai-diagnostics"><b>Thành phần Local AI</b><div id="ai-diag-config" class="hint"></div><div id="ai-diag-server" class="hint"></div><div id="ai-diag-model" class="hint"></div><div id="ai-diag-ocr" class="hint"></div></div><div class="result" id="ai-status" role="status" data-state="unchecked">Chưa kiểm tra. Chọn backend, endpoint và model rồi kiểm tra.</div><div id="ai-save-status" role="status" class="hint"></div><button hidden class="b" id="ai-back" onclick="returnToAi()">Quay lại công cụ</button></div></section>
  <section class="toolpanel" id="tool-live">
-  <div class="box">
-   <div class="lbl">LIVE TRANSLATE · THỬ NGHIỆM</div>
-   <div class="live-source-controls"><label class="live-field">Nguồn âm thanh<select id="live-source"><option value="playback">Tiếng máy</option><option value="mic">Micro</option></select></label><label class="live-field">Thiết bị<select id="live-device"></select></label><p class="hint live-source-hint" id="live-source-hint">Tiếng máy nghe mọi ứng dụng phát âm thanh qua thiết bị đã chọn, gồm cả thông báo.</p></div>
-   <div class="toolactions live-options"><label><input type="checkbox" id="live-translate" checked> Bản dịch tiếng Việt thử nghiệm</label><button class="b" id="live-english-only" type="button">Chỉ phụ đề English</button><label><input type="checkbox" id="live-pin"> Ghim cửa sổ trên cùng</label></div>
-   <p class="hint" id="live-vi-warning" hidden>Bản dịch chạy trên Ollama cục bộ với model cố định gemma4:e2b. Có thể sai tên, số hoặc đảo nghĩa; đối chiếu dòng tiếng Anh.</p><input type="checkbox" id="live-consent" hidden checked>
+  <div class="box live-workspace">
+   <header class="live-head"><div><p class="live-kicker">Phụ đề trực tiếp</p><h2>Live Translate</h2></div><span class="live-source-badge" id="live-source-badge">Tiếng máy</span></header>
    <div class="toolactions live-primary-actions">
     <button class="b p" id="live-start" type="button">Bắt đầu</button>
     <button class="b" id="live-pause" type="button" disabled>Tạm dừng</button>
@@ -189,9 +205,15 @@ textarea:focus{outline:0;border-color:var(--accent)}
     <span class="hint" id="live-lamp" data-listening="false" role="status">Chưa nghe</span>
    </div>
    <p class="hint" id="live-status" role="status">Cần cài helper và model local trước khi dùng.</p>
-   <p id="live-vi" class="hint" aria-live="polite" aria-label="Bản dịch tiếng Việt thử nghiệm" hidden></p>
-   <div id="live-readout" class="result" aria-live="polite" aria-label="Phụ đề tiếng Anh"></div>
-   <p class="hint" id="live-privacy">Phụ đề tiếng Anh chạy trên máy. Chỉ nghe sau khi bấm Bắt đầu hoặc Tiếp tục. Không lưu âm thanh hay phụ đề.</p>
+   <div class="live-caption-grid" aria-label="Phụ đề song ngữ">
+    <section class="live-caption-card" lang="en" aria-labelledby="live-en-heading"><h3 id="live-en-heading"><span class="live-caption-code" aria-hidden="true">EN</span> English</h3><div id="live-readout" class="live-stream" role="region" aria-labelledby="live-en-heading" tabindex="0" data-placeholder="Waiting for English speech…"></div></section>
+    <section class="live-caption-card" lang="vi" aria-labelledby="live-vi-heading"><h3 id="live-vi-heading"><span class="live-caption-code" aria-hidden="true">VI</span> Tiếng Việt</h3><div id="live-vi" class="live-stream" role="region" aria-labelledby="live-vi-heading" tabindex="0" data-placeholder="Đang chờ bản dịch…"></div></section>
+   </div>
+   <p class="hint" id="live-privacy">Chỉ nghe sau khi bấm Bắt đầu hoặc Tiếp tục. Giữ tối đa 120 đoạn gần nhất trong phiên, không lưu vào máy.</p>
+   <details class="live-settings" id="live-settings"><summary>Tuỳ chọn âm thanh và model</summary>
+   <div class="live-source-controls"><label class="live-field">Nguồn âm thanh<select id="live-source"><option value="playback">Tiếng máy</option><option value="mic">Micro</option></select></label><label class="live-field">Thiết bị<select id="live-device"></select></label><p class="hint live-source-hint" id="live-source-hint">Tiếng máy nghe mọi ứng dụng phát âm thanh qua thiết bị đã chọn, gồm cả thông báo.</p></div>
+   <div class="toolactions live-options"><label><input type="checkbox" id="live-translate" checked> Bản dịch tiếng Việt thử nghiệm</label><button class="b" id="live-english-only" type="button">Chỉ phụ đề English</button><label><input type="checkbox" id="live-pin"> Ghim cửa sổ trên cùng</label></div>
+   <p class="hint" id="live-vi-warning" hidden>Bản dịch chạy trên Ollama cục bộ với model cố định gemma4:e2b. Có thể sai tên, số hoặc đảo nghĩa; đối chiếu dòng tiếng Anh.</p><input type="checkbox" id="live-consent" hidden checked>
    <section class="modelcard" id="live-model-setup" aria-labelledby="live-model-heading">
     <b id="live-model-heading">Model tiếng Anh chạy offline</b>
     <p class="hint">Cài model nhận dạng giọng nói Sherpa-ONNX từ GitHub chính thức. Tải khoảng 310 MB, giữ lại khoảng 72,5 MB trong thư mục app và cần ít nhất 450 MB trống. Không gửi âm thanh hay phụ đề; cài xong cũng không tự bật microphone. Có thể kiểm tra model đã có mà không tải gì.</p>
@@ -214,6 +236,7 @@ textarea:focus{outline:0;border-color:var(--accent)}
     <p class="hint" id="live-check-model" hidden></p>
     <div id="live-check-sample" class="result" aria-label="Mẫu tiếng Anh trong lần thử" hidden></div>
    </div>
+  </details>
   </div>
  </section>
  <section class="toolpanel" id="tool-usage">
@@ -1030,6 +1053,9 @@ function syncLiveControls(){
  $('live-source').disabled=sourceLocked;$('live-device').disabled=sourceLocked;
  $('live-translate').disabled=work;$('live-consent').disabled=work;$('live-english-only').disabled=work||modelWork;
  const vi=$('live-translate').checked;
+ $('live-vi').dataset.placeholder=vi?'Đang chờ bản dịch…':'Đang tắt dịch tiếng Việt.';
+ const sourceName=$('live-source').value==='mic'?'Micro':'Tiếng máy';
+ const badge=$('live-source-badge');if(badge.textContent!==sourceName)badge.textContent=sourceName;
  $('live-vi-warning').hidden=!vi;
  $('live-start').disabled=work||modelWork||noMic;
  const paused=liveState.phase==='paused';
@@ -1096,23 +1122,51 @@ function renderLive(state){
   state.listing?'Đang đọc danh sách thiết bị…':state.phase==='idle'?'Bấm Bắt đầu để nghe nguồn đã chọn.':
   state.phase==='paused'?'Bấm Tiếp tục để nghe lại, hoặc Dừng trước khi thử âm thanh.':'';
  if($('live-status').textContent!==status)$('live-status').textContent=status;
- const en=state.phase==='listening'&&!state.checking?state.en||'':'';
- const vi=state.phase==='listening'&&!state.checking?state.vi||'':'';
- const viSource=state.phase==='listening'&&!state.checking?state.vi_en||'':'';
- if($('live-readout').textContent!==en)$('live-readout').textContent=en;
- $('live-vi').hidden=!vi;
- const viLine=vi?'VI · '+vi:($('live-translate').checked&&en?'VI · đang dịch đoạn mới':'');
- $('live-vi').hidden=!viLine;
- if($('live-vi').textContent!==viLine)$('live-vi').textContent=viLine;
+ if(state.phase!=='listening'||state.checking)clearLiveCaption();
+ else renderLiveTranscript(state);
  syncLiveControls();
 }
+let liveTranscriptVersion=0,liveTranscriptKey='',liveTranscriptRows=[];
+function renderLiveTranscript(state){
+ if(Array.isArray(state.transcript)){
+  liveTranscriptRows=state.transcript;
+  liveTranscriptVersion=Number.isSafeInteger(state.transcript_version)?state.transcript_version:0;
+ }
+ // Old helpers can still give one unsequenced English cue, never a guessed pairing.
+ const rows=liveTranscriptRows.length?liveTranscriptRows:(state.en?[{seq:null,en:state.en,vi:null}]:[]);
+ const translate=$('live-translate').checked;
+ const key=JSON.stringify([liveTranscriptVersion, rows.length?rows[rows.length-1].seq:null,liveTranscriptRows.length?'':state.en||'',state.vi_seq||0,state.code,translate]);
+ if(key===liveTranscriptKey)return;
+ liveTranscriptKey=key;
+ renderLivePane($('live-readout'),rows,x=>x.en);
+ renderLivePane($('live-vi'),translate?rows:[],x=>x.vi||
+  (state.code==='translation_unavailable'?'Không dịch được':x.seq!==null&&x.seq<state.vi_seq?'Đã bỏ qua':'Đang chờ dịch'),x=>!x.vi);
+}
+function renderLivePane(pane,rows,textFor,pending=()=>false){
+ const follow=pane.scrollHeight-pane.scrollTop-pane.clientHeight<36;
+ const existing=new Map(Array.from(pane.children,el=>[el.dataset.seq,el]));
+ for(const row of rows){
+  const key=String(row.seq),text=textFor(row);
+  let element=existing.get(key);existing.delete(key);
+  if(!element){
+   element=document.createElement('p');element.className='live-line';element.dataset.seq=key;
+   const seq=document.createElement('span');seq.className='live-seq';seq.textContent=row.seq??'';
+   const content=document.createElement('span');content.className='live-line-text';element.append(seq,content);pane.append(element);
+  }
+  element.dataset.pending=String(pending(row));
+  if(element.lastElementChild.textContent!==text)element.lastElementChild.textContent=text;
+ }
+ for(const element of existing.values())element.remove();
+ if(follow)pane.scrollTop=pane.scrollHeight;
+}
 function clearLiveCaption(){
- $('live-readout').textContent='';$('live-vi').textContent='';$('live-vi').hidden=true;
+ liveTranscriptVersion=0;liveTranscriptKey='';liveTranscriptRows=[];
+ for(const id of ['live-readout','live-vi']){const pane=$(id);if(pane.firstChild)pane.replaceChildren();}
 }
 async function livePoll(){
  if(activeRoute!=='live'||liveRequest||livePollPending||!api)return;
  const token=liveEpoch;livePollPending=true;
- try{const state=await api.live_state(null,liveNonce);if(token===liveEpoch&&activeRoute==='live'&&!liveRequest)renderLive(state)}catch(_){}
+ try{const state=await api.live_state({transcript_since:liveTranscriptVersion},liveNonce);if(token===liveEpoch&&activeRoute==='live'&&!liveRequest)renderLive(state)}catch(_){}
  finally{livePollPending=false}
 }
 async function liveCommand(method,payload){
@@ -1138,6 +1192,7 @@ function sendLiveHeartbeat(){
  if(activeRoute==='live'&&liveNonce&&!document.hidden)window.__cu_send?.('live_heartbeat',[liveNonce]);
 }
 function openLiveView(){
+ $('live-settings').open=false;
  if(!api||window.__QUICK_MODE__)return;
  $('live-translate').checked=true;$('live-consent').checked=false;
  liveModelEpoch++;liveModelState={active:false,state:'unchecked',session:null};renderLiveModel(liveModelState);

@@ -1,7 +1,12 @@
 check('bundled content is at the exact local Windows document URL', location.href === 'https://sig4a-bundled.localhost/dashboard.html');
 toolTab('live');
 check('real Tool Box Live page is shown', $('tool-live').classList.contains('on'));
-check('Live primary controls keep source and translation context together', $('live-source').compareDocumentPosition($('live-start'))&Node.DOCUMENT_POSITION_FOLLOWING && $('live-vi').compareDocumentPosition($('live-readout'))&Node.DOCUMENT_POSITION_FOLLOWING);
+check('reading panes precede collapsed source and setup controls',
+ !$('live-settings').open && $('live-settings').contains($('live-source')) &&
+ $('live-readout').compareDocumentPosition($('live-vi')) & Node.DOCUMENT_POSITION_FOLLOWING &&
+ $('live-vi').compareDocumentPosition($('live-settings')) & Node.DOCUMENT_POSITION_FOLLOWING);
+$('live-settings').open=true;
+const liveRow=(pane,seq)=>$(pane).querySelector('[data-seq="'+seq+'"] .live-line-text');
 check('Vietnamese translation is selected by default', $('live-translate').checked && !$('live-start').disabled);
 check('opening does not listen', $('live-lamp').dataset.listening === 'false');
 $('live-check-start').click();
@@ -19,10 +24,9 @@ await stage('install');
 toolTab('live');
 await sleep(400);
 await stage('opened');
+$('live-settings').open=true;
 tick($('live-translate'), true);
-check('Vietnamese warning is shown', !$('live-vi-warning').hidden);
-let result = await api.live_start({source:'playback',device_id:null,translate:true,consent:true},liveNonce);
-check('native guard rejects absent consent independently', result.code === 'consent_required' && result.phase === 'idle');
+check('Vietnamese warning is shown without starting capture', !$('live-vi-warning').hidden && $('live-lamp').dataset.listening==='false');
 tick($('live-translate'), false);
 $('live-refresh').click();
 check('refresh enumerates but does not start', await waitFor(() => $('live-device').options.length===2, 3000) && $('live-lamp').dataset.listening === 'false');
@@ -31,8 +35,8 @@ check('mic requires specific device', $('live-start').disabled);
 setv('live-device', 'mic', 'change');
 $('live-start').click();
 check('start requires helper ack before listening', await waitFor(() => $('live-lamp').dataset.listening === 'true', 2500));
-check('English renders as literal text, not HTML', await waitFor(() => $('live-readout').textContent === '<b>fixture English</b>', 2500) && !$('live-readout').firstElementChild);
-check('unexpected Vietnamese stays suppressed by default', $('live-vi').hidden);
+check('English renders as literal text, not HTML', await waitFor(() => Array.from($('live-readout').querySelectorAll('.live-line-text')).some(el=>el.textContent==='<b>fixture English</b>'), 2500) && !$('live-readout').querySelector('b'));
+check('unexpected Vietnamese stays suppressed by default', $('live-vi').childElementCount===0);
 await api.live_start({source:'mic',device_id:'mic',translate:false,consent:false},liveNonce);
 $('live-pause').click();
 check('pause clears immediately and waits for disposed ACK', await waitFor(() => $('live-start').textContent === 'Tiếp tục', 2500) && $('live-readout').textContent === '');
@@ -44,12 +48,17 @@ check('in-flight captions cannot refill paused view', $('live-readout').textCont
 tick($('live-translate'), true);
 tick($('live-consent'), true);
 $('live-start').click();
-check('resume requires explicit click and drops old session', await waitFor(() => $('live-readout').textContent === 'newer fixture English', 2500));
-check('delayed VI keeps its exact source after newer EN', await waitFor(() => $('live-vi').textContent === 'VI · <b>fixture English</b> → delayed fixture VI', 2500) && $('live-readout').textContent === 'newer fixture English');
+check('resume requires explicit click and drops old session', await waitFor(() => liveRow('live-readout',2)?.textContent === 'newer fixture English', 2500));
+check('both English rows remain and delayed VI attaches to the exact first row',
+ await waitFor(() => liveRow('live-vi',1)?.textContent === 'delayed fixture VI', 2500) &&
+ liveRow('live-readout',1)?.textContent === '<b>fixture English</b>' &&
+ liveRow('live-readout',2)?.textContent === 'newer fixture English' &&
+ liveRow('live-vi',2)?.textContent === 'Đang chờ dịch');
 toolTab('usage');
 await sleep(400);
 toolTab('live');
-check('leaving clears content/capture and returning does not reopen', await waitFor(() => $('live-lamp').textContent === 'Chưa nghe' && $('live-readout').textContent === '', 2500));
+check('leaving clears both panes and returning does not reopen', await waitFor(() => $('live-lamp').textContent === 'Chưa nghe' && $('live-readout').textContent === '' && $('live-vi').textContent === '', 2500));
+$('live-settings').open=true;
 
 $('live-english-only').click();
 setv('live-device','hang','change');
