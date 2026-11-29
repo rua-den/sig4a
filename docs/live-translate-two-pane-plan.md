@@ -14,3 +14,18 @@ Design input: UI/UX Pro Max upstream `968fb31`, design-system and UX focus queri
 - PASS: Windows MSVC-target type-check of the exact `live.rs` module and its test code with the locked dependency versions used by the module; this is not Windows execution.
 - PASS: existing Quick Check JavaScript shim and `git diff --check`.
 - OPEN: Full cross-check stopped in the `ring` dependency because this Linux machine lacks `lib.exe` and the MSVC C toolchain. Windows dashboard build, native test execution, WebView2, and real audio/Gemma latency remain unverified. No new installer or merge.
+
+## Follow-up: keep the meaning across pauses
+
+- [x] Context: display finalized EN immediately; pass at most two preceding EN fragments to the pinned local Gemma separately from the target. Keep original sequence and source in the callback.
+- [x] Continuation: when EN ends in an obvious connector, let VI look ahead for at most one second (from EN enqueue time). No delay for other rows; don't merge, repeat, or rewrite previous rows.
+- [x] Checks: context bound/order, prompt structure and delimiters, deadline, newer-EN/older-VI pairing and drop-oldest behavior, fresh session, two-pane and settings screenshots.
+- [ ] Windows acceptance: compiled dashboard + packaged helper, real audio, exact Gemma, notes on translation coverage, meaning and EN-to-VI latency. Keep open until exercised; do not merge.
+
+
+### Follow-up verification
+
+- PASS: `dotnet run -c Release --project tools/live_translate_runtime/tests/ProtocolSmoke.csproj`. Tests cover chronological bounded history including a skipped target, uncontaminated target identity, UTF-8 cap, an early continuation, a late continuation, expiry without a next segment, and cancellation.
+- PASS: isolated compile of the exact translation worker and context queue; this is not a build or run of the Windows helper. Quick Check's JS fixture and `git diff --check` also pass.
+- PASS: Chromium with synthetic captions, exact dashboard HTML. Both EN and VI rows displayed; Stop cleared captions; Live Options and Cài đặt → Local AI readiness show the limits; returning to Live does not restore previous captions. Screenshots are not evidence of Gemma output.
+- OPEN: On Windows, rebuild the helper as well as the dashboard. Try “The battery is almost empty” → “Charge it before the next test”, a split “Let's postpone until” → “next Thursday at three”, and “Actually, make that four.” Verify meaning, no copied context, no duplicate rows, and correct numbers. Repeat with a burst and record missing VI rows and EN-to-VI delay; check a quick Stop/Start while a phrase is waiting. Real Windows/audio/Gemma quality and latency are not certified.

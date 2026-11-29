@@ -195,7 +195,8 @@ sealed partial class Session(long id, string source, string? deviceId, bool tran
                 if (Cancelled || !model.IsEndpoint(stream)) return;
                 var sentence = model.GetResult(stream).Text;
                 model.Reset(stream);
-                sentence = Program.TextCap(Protocol.NormalizeAsr(sentence), 2048);
+                // Use the exact displayed English text as the translation identity, even after truncation.
+                sentence = Program.TextCap(Protocol.NormalizeAsr(sentence), 2048).Trim();
                 if (sentence.Length == 0) return;
                 var seq = Interlocked.Increment(ref latestSequence);
                 Program.Caption(this, sentence, seq);

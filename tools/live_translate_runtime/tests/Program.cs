@@ -1,3 +1,4 @@
+using Sig4a.LiveTranslation;
 using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
@@ -107,3 +108,5 @@ try
 }
 finally { if (!guardChild.HasExited) guardChild.Kill(entireProcessTree: true); }
 Console.WriteLine("Stuck sampler subprocess used the production retirement decision: exited without ACK; no capture opened.");
+
+await CaptionContextSmoke.Run();
