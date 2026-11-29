@@ -18,6 +18,9 @@ use cu_core::paths::Paths;
 use cu_core::pyval::{py_int, truthy};
 use cu_core::MIN_INTERVAL;
 use serde_json::{json, Value};
+use harper_core::{Dialect, Document};
+use harper_core::linting::{LintGroup, Linter};
+use harper_core::spell::FstDictionary;
 use std::fs;
 use std::path::{Component, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -29,6 +32,26 @@ const MAX_IMAGE_BYTES: usize = 6 * 1024 * 1024;
 const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
 pub const MAX_IMAGE_DATA_URL_BYTES: usize = MAX_IMAGE_BASE64_BYTES + "data:image/jpeg;base64,".len();
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
+
+pub fn local_grammar(text: &str) -> Value {
+    if text.len() > MAX_INPUT_BYTES { return json!({"error":"request_too_large"}); }
+    let document = Document::new_plain_english_curated(text);
+    let mut linter = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+    let lints = linter.lint(&document);
+    let suggestions: Vec<Value> = lints.into_iter().filter_map(|lint| {
+        let suggestion = lint.suggestions.first()?;
+        let from = document.get_span_content_str(&lint.span);
+        let to = match suggestion {
+            harper_core::linting::Suggestion::ReplaceWith(chars) => chars.iter().collect::<String>(),
+            harper_core::linting::Suggestion::InsertAfter(chars) => format!("{}{}", from, chars.iter().collect::<String>()),
+            harper_core::linting::Suggestion::Remove => String::new(),
+        };
+        let start = text.chars().take(lint.span.start).map(char::len_utf16).sum::<usize>();
+        let end = text.chars().take(lint.span.end).map(char::len_utf16).sum::<usize>();
+        Some(json!({"start": start, "end": end, "from": from, "to": to, "message": lint.message}))
+    }).take(32).collect();
+    json!({"suggestions": suggestions})
+}
 
 fn local_endpoint(endpoint: &str) -> Result<String, String> {
     let e = endpoint.trim();
@@ -637,7 +660,9 @@ impl Core {
     }
 
     pub fn cfg(&self) -> Config {
-        config::load_config(&self.paths, &self.home)
+        let mut cfg = config::load_config(&self.paths, &self.home);
+        migrate_managed_lfm(&mut cfg);
+        cfg
     }
 
     /// Read only the persisted Local AI settings. A reused quick/OCR window can outlive
@@ -1208,9 +1233,40 @@ impl Core {
     }
 }
 
+/// Retire the old bundled LFM launcher without touching arbitrary user-selected models.
+fn migrate_managed_lfm(cfg: &mut Config) {
+    let managed = cfg.get("local_ai_managed").and_then(Value::as_bool) == Some(true);
+    let old_endpoint = cfg.get("local_ai_endpoint").and_then(Value::as_str)
+        == Some("http://127.0.0.1:18080");
+    let old_backend = cfg.get("local_ai_backend").and_then(Value::as_str)
+        == Some("llama_cpp");
+    let old_model = matches!(cfg.get("local_ai_model").and_then(Value::as_str),
+        Some("lfm25-vl-q8" | "LiquidAI/LFM2.5-VL-450M-GGUF:Q8_0"));
+    let old_ollama_default = cfg.get("local_ai_endpoint").and_then(Value::as_str)
+        == Some("http://127.0.0.1:11434")
+        && cfg.get("local_ai_backend").and_then(Value::as_str) == Some("ollama")
+        && matches!(cfg.get("local_ai_model").and_then(Value::as_str),
+            Some("hf.co/LiquidAI/LFM2.5-VL-450M-GGUF:Q8_0" | "hf.co/LiquidAI/LFM2.5-VL-450M-GGUF:Q4_K_M"));
+    if managed || (old_endpoint && old_backend && old_model) || old_ollama_default {
+        cfg.insert("local_ai_endpoint".into(), json!("http://127.0.0.1:11434"));
+        cfg.insert("local_ai_backend".into(), json!("ollama"));
+        cfg.insert("local_ai_model".into(), json!("gemma4:e2b"));
+        cfg.insert("local_ai_managed".into(), Value::Bool(false));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_grammar_returns_harper_suggestion_with_utf16_offsets() {
+        let result = local_grammar("🙂 teh cat.\nKeep this paragraph.");
+        let suggestions = result["suggestions"].as_array().unwrap();
+        let issue = suggestions.first().unwrap();
+        assert!(issue["from"].as_str().unwrap().contains("teh") || issue["to"].as_str().unwrap().contains("the"));
+        assert!(issue["start"].as_u64().unwrap() >= 2);
+    }
 
     #[test]
     fn local_endpoint_rejects_non_loopback_and_https() {

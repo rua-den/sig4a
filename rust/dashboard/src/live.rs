@@ -1,5 +1,6 @@
 //! Supervised, local-only helper for the optional Windows Live Translate experiment.
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::windows::{io::{AsRawHandle, FromRawHandle, OwnedHandle}, process::CommandExt};
@@ -428,6 +429,8 @@ pub struct Live {
     generation: u64,
     translate: bool,
     caption: Caption,
+    translation: Caption,
+    caption_revisions: VecDeque<(u64, String)>,
     checking: bool,
     check: Option<AudioCheck>,
     code: Option<&'static str>,
@@ -436,7 +439,7 @@ pub struct Live {
 impl Default for Live {
     fn default() -> Self {
         Self {helper:None,devices:Vec::new(),listing:None,phase:Phase::Idle,pause:false,deadline:None,
-            renderer_deadline:None,generation:0,translate:false,caption:Caption::default(),checking:false,check:None,code:None}
+            renderer_deadline:None,generation:0,translate:false,caption:Caption::default(),translation:Caption::default(),caption_revisions:VecDeque::new(),checking:false,check:None,code:None}
     }
 }
 
@@ -478,6 +481,8 @@ impl Live {
         self.phase = Phase::Idle;
         self.deadline = None;
         self.caption = Caption::default();
+        self.translation = Caption::default();
+        self.caption_revisions.clear();
         if self.checking {
             // Stop/dismiss has already cleared the only presentable check. Still reap
             // the helper, but don't resurrect a result for the formerly selected source.
@@ -516,12 +521,16 @@ impl Live {
     pub fn close(&mut self) {
         if let Some(mut helper) = self.helper.take() { helper.shutdown(Duration::from_millis(300)); }
         self.caption = Caption::default();
+        self.translation = Caption::default();
+        self.caption_revisions.clear();
         self.check = None;
     }
 
     fn refresh(&mut self) {
         if self.phase.busy() || self.listing.is_some() { return; }
         self.caption = Caption::default();
+        self.translation = Caption::default();
+        self.caption_revisions.clear();
         self.code = None;
         self.listing = Some(Instant::now() + LIST_TIMEOUT);
         self.send(json!({"v":1,"type":"list"}), true);
@@ -531,6 +540,8 @@ impl Live {
         // A check is a separate operation. Never consume a paused regular session.
         if self.phase != Phase::Idle || self.listing.is_some() { return; }
         self.caption = Caption::default();
+        self.translation = Caption::default();
+        self.caption_revisions.clear();
         self.check = None;
         self.code = None;
         let selection = (|| {
@@ -561,11 +572,9 @@ impl Live {
         if self.phase.busy() || self.listing.is_some() { return; }
         self.check = None;
         self.caption = Caption::default();
+        self.translation = Caption::default();
+        self.caption_revisions.clear();
         self.code = None;
-        if value["translate"].as_bool() == Some(true) && value["consent"].as_bool() != Some(true) {
-            self.code = Some("consent_required");
-            return;
-        }
         let Some((source, device_id, translate)) = self.start_args(value) else {
             self.code = Some("device_missing");
             return;
@@ -582,7 +591,6 @@ impl Live {
         if !keys(value, &["source","device_id","translate","consent"], &[]) { return None; }
         let source = source(&value["source"])?;
         let translate = value["translate"].as_bool()?;
-        if translate && value["consent"].as_bool() != Some(true) { return None; }
         let device = self.selected_device(source, &value["device_id"])?;
         Some((source.to_owned(), device, translate))
     }
@@ -600,6 +608,8 @@ impl Live {
 
     pub fn stop(&mut self, pause: bool) {
         self.caption = Caption::default();
+        self.translation = Caption::default();
+        self.caption_revisions.clear();
         self.check = None;
         match self.phase {
             Phase::Starting | Phase::Listening => {
@@ -683,16 +693,21 @@ impl Live {
             }
             Message::Caption(n, en, vi, seq) if n == self.generation && self.phase == Phase::Listening && !self.checking => {
                 match (seq, vi) {
-                    // Translations never create a new line or change its English text.
-                    // A delayed translation is rendered only for the exact current row.
+                    // Keep the newest completed translation independently from newer EN.
+                    // The helper supplies the source text, so the pair remains exact.
                     (Some(seq), Some(vi)) => {
-                        if self.translate && self.caption.seq == Some(seq) && self.caption.en == en {
-                            self.caption.vi = Some(vi);
+                        if self.translate && self.caption.seq.is_some_and(|current| seq <= current)
+                            && self.caption_revisions.iter().any(|(known, source)| *known == seq && source == &en)
+                            && self.translation.seq.is_none_or(|old| seq > old) {
+                            self.translation = Caption {en,vi:Some(vi),seq:Some(seq)};
+                            if self.caption.seq == Some(seq) { self.caption.vi = self.translation.vi.clone(); }
                         }
                     }
                     (Some(seq), None) => {
                         if self.caption.seq.is_none_or(|old| seq > old) {
                             self.caption = Caption {en,vi:None,seq:Some(seq)};
+                            self.caption_revisions.push_back((seq, self.caption.en.clone()));
+                            while self.caption_revisions.len() > 8 { self.caption_revisions.pop_front(); }
                         }
                     }
                     // An old helper can still provide English, but uncorrelated Vietnamese
@@ -705,7 +720,6 @@ impl Live {
             Message::Error(n, code) if n == self.generation && n > 0 && self.phase.busy() => {
                 if code == "translation_unavailable" && !self.checking && self.phase != Phase::Stopping {
                     self.translate = false;
-                    self.caption.vi = None;
                     self.code = Some(code);
                 } else if code != "translation_unavailable" || self.checking {
                     // The contract releases first; terminate defensively and never reopen.
@@ -751,7 +765,7 @@ impl Live {
         json!({"phase":self.phase.label(),"listing":self.listing.is_some(),"code":self.code,
             "checking":self.checking,"check":self.check.as_ref().map(|c| c.value(self.phase)),
             "devices":self.devices.iter().map(Device::value).collect::<Vec<_>>(),
-            "en":self.caption.en,"vi":self.caption.vi})
+            "en":self.caption.en,"vi":self.translation.vi,"vi_en":self.translation.en,"vi_seq":self.translation.seq})
     }
 }
 
@@ -775,7 +789,7 @@ mod tests {
         assert_eq!(live.call("live_state", &Value::Null)["phase"], "idle");
         assert!(!live.active_worker());
         assert!(live.start_args(&json!({"source":"mic","device_id":null,"translate":false,"consent":false})).is_none());
-        assert!(live.start_args(&json!({"source":"playback","device_id":null,"translate":true,"consent":false})).is_none());
+        assert!(live.start_args(&json!({"source":"playback","device_id":null,"translate":true,"consent":false})).is_some());
         assert!(live.start_args(&json!({"source":"playback","device_id":null,"translate":false,"consent":false})).is_some());
         assert!(colocated(&std::env::temp_dir().join("nonexistent-sig4a-dashboard.exe")).is_none());
     }
@@ -814,6 +828,9 @@ mod tests {
         live.event(Message::Caption(3,"second".into(),Some("old session".into()),Some(2))).unwrap();
         assert_eq!(live.caption.en, "second");
         assert_eq!(live.caption.vi, None);
+        assert_eq!(live.translation.en, "first");
+        assert_eq!(live.translation.vi.as_deref(), Some("một"));
+        assert_eq!(live.translation.seq, Some(1));
     }
 
     #[test]

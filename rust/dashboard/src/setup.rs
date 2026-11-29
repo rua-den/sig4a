@@ -130,6 +130,7 @@ struct Progress {
     active: bool,
     owned: bool,
     started_server: bool,
+    wake_only: bool,
     failure: Option<Failure>,
 }
 static STATE: Mutex<Progress> = Mutex::new(Progress {
@@ -137,6 +138,7 @@ static STATE: Mutex<Progress> = Mutex::new(Progress {
     active: false,
     owned: false,
     started_server: false,
+    wake_only: false,
     failure: None,
 });
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -264,7 +266,7 @@ pub fn status() -> Value {
         p.phase
     };
     json!({"phase":phase,"active":p.active || externally_busy,"can_cancel":p.active && p.owned,
-        "started_server":p.started_server,"code":p.failure.map(|f|f.code),
+        "started_server":p.started_server,"wake_only":p.wake_only,"code":p.failure.map(|f|f.code),
         "exit_code":p.failure.and_then(|f|f.exit_code)})
 }
 
@@ -280,6 +282,7 @@ pub fn start() -> Value {
             active: true,
             owned: false,
             started_server: false,
+            wake_only: false,
             failure: None,
         };
     }
@@ -317,6 +320,35 @@ pub fn start() -> Value {
         p.active = false;
         p.phase = "failed";
         p.failure = Some(Failure::new("worker_unavailable"));
+        return json!({"accepted":false,"code":"worker_unavailable"});
+    }
+    json!({"accepted":true})
+}
+
+/// Start only an already-installed, signature-verified Ollama. This path never
+/// invokes WinGet and never pulls a model; readiness is checked separately.
+pub fn wake() -> Value {
+    {
+        let mut p = STATE.lock().unwrap();
+        if p.active { return json!({"accepted":false,"code":"busy"}); }
+        CANCEL.store(false, Ordering::Release);
+        *p = Progress { phase:"checking", active:true, owned:false, started_server:false, wake_only:true, failure:None };
+    }
+    if std::thread::Builder::new().name("sig4a-ollama-wake".into()).spawn(|| {
+        let outcome = (|| {
+            let _lock = SetupLock::try_take()?;
+            require_standard_user()?;
+            STATE.lock().unwrap().owned = true;
+            let mut backend = WindowsSetup::default();
+            if !backend.installed()? { return Err(Failure::new("ollama_missing")); }
+            STATE.lock().unwrap().phase = "starting_server";
+            backend.ensure_server()?;
+            backend.finish()
+        })();
+        let mut p = STATE.lock().unwrap(); p.active = false; p.owned = false;
+        match outcome { Ok(started) => { p.phase="ready"; p.started_server=started; }, Err(failure) => { p.phase=if failure.code=="cancelled"{"cancelled"}else{"failed"}; p.failure=Some(failure); } }
+    }).is_err() {
+        let mut p = STATE.lock().unwrap(); p.active=false; p.phase="failed"; p.failure=Some(Failure::new("worker_unavailable"));
         return json!({"accepted":false,"code":"worker_unavailable"});
     }
     json!({"accepted":true})
@@ -1078,6 +1110,7 @@ mod tests {
                 active: false,
                 owned: false,
                 started_server: false,
+                wake_only: false,
                 failure,
             });
             assert_eq!(projected.stage, stage);
@@ -1092,6 +1125,7 @@ mod tests {
             active: false,
             owned: false,
             started_server: false,
+            wake_only: false,
             failure: Some(Failure::exit("https://private.invalid/CANARY", u32::MAX)),
         };
         let history = project_history(raw);

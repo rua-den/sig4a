@@ -7,6 +7,31 @@ static class Protocol
     internal const long SessionLimit = 9_007_199_254_740_991L;
     internal static readonly JsonSerializerOptions Serialization = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     internal record Command(string Type, long Session = 0, string? Source = null, string? Device = null, bool Translate = false);
+    internal static string NormalizeAsr(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || text.Any(char.IsLower)) return text;
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var acronyms = new HashSet<string>(StringComparer.Ordinal) { "AI", "API", "ASR", "CPU", "GPU", "HDMI", "HTML", "NASA", "OCR", "USB", "URL", "VI" };
+        for (int i = 0; i < words.Length; i++)
+        {
+            var word = words[i];
+            var bare = new string(word.Where(char.IsLetter).ToArray());
+            if (bare == "I")
+            {
+                var first = word.IndexOfAny("Ii".ToCharArray());
+                words[i] = first < 0 ? word : word[..first] + "I" + word[(first + 1)..];
+                continue;
+            }
+            if (acronyms.Contains(bare)) { words[i] = word; continue; }
+            if (word.Length > 2 && word[0] is 'I' or 'i' && (word[1] == '\'' || word[1] == '’')) { words[i] = "I" + word[1] + word[2..].ToLowerInvariant(); continue; }
+            words[i] = word.ToLowerInvariant();
+        }
+        var result = string.Join(' ', words);
+        for (int i = 0; i < result.Length; i++)
+            if (char.IsLetter(result[i])) return result[..i] + char.ToUpperInvariant(result[i]) + result[(i + 1)..];
+        return result;
+    }
 
     internal static Command Parse(ReadOnlyMemory<byte> raw)
     {

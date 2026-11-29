@@ -47,6 +47,18 @@ const HOTKEY_ID_FIRST: i32 = 100;
 const HOTKEY_ID_END: i32 = HOTKEY_ID_FIRST + (2 * hotkeys::COUNT) as i32;
 const MAX_SELECTION_BYTES: usize = 12 * 1024;
 
+fn truncate_utf8(mut text: String, max: usize) -> String {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text
+}
+
 pub const ID_OPEN: usize = 1;
 pub const ID_REFRESH: usize = 2;
 pub const ID_WIDGET: usize = 3;
@@ -118,124 +130,6 @@ struct State {
     hotkeys: [Option<Registered>; hotkeys::COUNT],
     /// WinRT toast with our own AUMID (release only); false = tray balloon.
     winrt: bool,
-}
-
-/// The optional managed Local AI child. It is deliberately owned by the tray: the job object
-/// cleans it up with the tray, while disable only terminates this exact child.
-struct ManagedLlama {
-    child: Option<std::process::Child>,
-    enabled: bool,
-    failed: bool,
-}
-
-impl ManagedLlama {
-    fn new() -> Self {
-        Self {
-            child: None,
-            enabled: false,
-            failed: false,
-        }
-    }
-
-    fn tick(&mut self, paths: &Paths) {
-        let cfg = config::load_config(paths, &home_dir());
-        let enabled = cfg
-            .get("local_ai_managed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if !enabled {
-            if self.enabled {
-                self.stop(paths);
-            }
-            self.enabled = false;
-            self.failed = false;
-            return;
-        }
-        if !self.enabled {
-            self.enabled = true;
-            self.failed = false;
-            self.start(paths);
-        }
-        if let Some(child) = self.child.as_mut() {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    log(
-                        paths,
-                        &format!(
-                            "managed llama-server exited ({status}); retry disabled until toggled"
-                        ),
-                    );
-                    self.child = None;
-                    self.failed = true;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    log(paths, &format!("managed llama-server status failed: {e}"));
-                    self.failed = true;
-                }
-            }
-        }
-    }
-
-    fn start(&mut self, paths: &Paths) {
-        if self.failed || self.child.is_some() {
-            return;
-        }
-        use std::os::windows::process::CommandExt;
-        let sibling = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("llama-server.exe")));
-        let program = sibling
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| std::path::PathBuf::from("llama-server.exe"));
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let result = std::process::Command::new(&program)
-            .args([
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "18080",
-                "-hf",
-                "LiquidAI/LFM2.5-VL-450M-GGUF:Q8_0",
-                "--alias",
-                "lfm25-vl-q8",
-                "-c",
-                "4096",
-                "-np",
-                "1",
-                "-ngl",
-                "0",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-        match result {
-            Ok(child) => {
-                log(
-                    paths,
-                    "managed llama-server started (first startup may download 482 MB)",
-                );
-                bind_to_job(&child);
-                self.child = Some(child);
-            }
-            Err(e) => {
-                log(
-                    paths,
-                    &format!(
-                        "managed llama-server unavailable ({e}); retry disabled until toggled"
-                    ),
-                );
-                self.failed = true;
-            }
-        }
-    }
-
-    fn stop(&mut self, paths: &Paths) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-            log(paths, "managed llama-server stopped");
-        }
-    }
 }
 
 fn nid(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -537,13 +431,14 @@ impl State {
 
 /// Read only the current selection from the focused UIA element. This runs on a COM worker because
 /// providers can make cross-process calls; no focus or clipboard state is changed.
-fn selected_text(hwnd: HWND) -> Option<String> {
+fn selected_text(hwnd: HWND, allow_whole_field: bool) -> Option<String> {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationValuePattern,
+        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
     };
 
     unsafe {
@@ -557,25 +452,42 @@ fn selected_text(hwnd: HWND) -> Option<String> {
             if GetForegroundWindow() != hwnd || element.CurrentIsPassword().ok()?.as_bool() {
                 return None;
             }
-            let pattern: IUIAutomationTextPattern =
-                element.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
-            let ranges = pattern.GetSelection().ok()?;
-            let count = ranges.Length().ok()?;
-            if count <= 0 {
-                return None;
-            }
-            let mut out = String::new();
-            for i in 0..count.min(4) {
-                let range = ranges.GetElement(i).ok()?;
-                let text = range.GetText((MAX_SELECTION_BYTES + 1) as i32).ok()?;
-                out.push_str(&text.to_string());
-                if out.len() > MAX_SELECTION_BYTES {
-                    break;
+            if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+                let ranges = pattern.GetSelection().ok()?;
+                let count = ranges.Length().ok()?;
+                if count > 0 {
+                    let mut out = String::new();
+                    for i in 0..count.min(4) {
+                        let range = ranges.GetElement(i).ok()?;
+                        let text = range.GetText((MAX_SELECTION_BYTES + 1) as i32).ok()?;
+                        out.push_str(&text.to_string());
+                        if out.len() > MAX_SELECTION_BYTES {
+                            break;
+                        }
+                    }
+                    out = truncate_utf8(out, MAX_SELECTION_BYTES);
+                    if !out.is_empty() {
+                        if GetForegroundWindow() != hwnd {
+                            return None;
+                        }
+                        return Some(out);
+                    }
                 }
             }
-            while out.len() > MAX_SELECTION_BYTES {
-                out.pop();
+            // No selection: Grammar may read a writable ordinary edit; Translate keeps paste fallback.
+            if !allow_whole_field {
+                return None;
             }
+            let control_type = element.CurrentControlType().ok()?;
+            if control_type != UIA_EditControlTypeId && control_type != UIA_DocumentControlTypeId {
+                return None;
+            }
+            let value: IUIAutomationValuePattern =
+                element.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
+            if value.CurrentIsReadOnly().ok()?.as_bool() {
+                return None;
+            }
+            let out = truncate_utf8(value.CurrentValue().ok()?.to_string(), MAX_SELECTION_BYTES);
             if GetForegroundWindow() != hwnd {
                 return None;
             }
@@ -604,7 +516,7 @@ fn launch_quick_tool(paths: &Paths, tool: &'static str, hwnd: usize, shared: Arc
             selection_before_deadline(
                 &shared.quick_selection_busy,
                 Duration::from_millis(350),
-                move || selected_text(hwnd as HWND),
+                move || selected_text(hwnd as HWND, tool == "grammar"),
             )
             // Foreground may change after the worker read the selection.
             .filter(|_| unsafe { GetForegroundWindow() == hwnd as HWND })
@@ -796,7 +708,6 @@ fn worker(paths: Paths, hwnd_raw: usize, shared: Arc<Shared>, stop: Arc<AtomicBo
         });
     }
     let mut d = Daemon::new(env);
-    let mut managed_llama = ManagedLlama::new();
     // R1 policy: debug builds never touch settings.json; release only repairs a hook whose exe vanished.
     if std::env::var_os("CU_NO_REPAIR").is_none() {
         if let Ok(exe) = std::env::current_exe() {
@@ -817,20 +728,17 @@ fn worker(paths: Paths, hwnd_raw: usize, shared: Arc<Shared>, stop: Arc<AtomicBo
         }
     }
     while !stop.load(Ordering::SeqCst) {
-        managed_llama.tick(&paths);
         let _ = catch_unwind(AssertUnwindSafe(|| d.step()));
         if std::mem::take(&mut d.show_requested) {
             post(WM_SHOW);
         }
         for _ in 0..10 {
             if stop.load(Ordering::SeqCst) {
-                managed_llama.stop(&paths);
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    managed_llama.stop(&paths);
 }
 
 /// Run the tray app until Quit.
@@ -917,6 +825,14 @@ pub fn run(paths: Paths) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf8_truncation_stops_at_character_boundary() {
+        let text = "a".repeat(MAX_SELECTION_BYTES - 1) + "€tail";
+        let out = truncate_utf8(text, MAX_SELECTION_BYTES);
+        assert_eq!(out.len(), MAX_SELECTION_BYTES - 1);
+        assert!(out.is_char_boundary(out.len()));
+    }
 
     #[test]
     fn selection_timeout_keeps_only_one_lookup_and_ignores_late_results() {

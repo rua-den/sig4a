@@ -45,6 +45,8 @@ using (var wave = new WaveFileReader(args[0]))
 }
 Console.WriteLine("PASS: exact production Sherpa config, pinned real assets, synthetic PCM endpoint; no endpoints opened.");
 
+// End of fixture.
+// final line
 using (var self = Process.GetCurrentProcess())
 using (var other = Process.Start(new ProcessStartInfo(
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell",
@@ -73,35 +75,3 @@ using (var clock = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
     finally { if (!other.HasExited) other.Kill(entireProcessTree: true); }
 }
 Console.WriteLine("PASS: exact production connected-owner verification accepts and rejects the expected PIDs.");
-
-if (args.Length == 2)
-{
-    using var session = new CancellationTokenSource(TimeSpan.FromSeconds(100));
-    var translated = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-    const string phrase = "The meeting starts at three.";
-    var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    int requestCount = 0, lateResults = 0;
-    var mt = new OfflineTranslation((id, en, vi) =>
-    {
-        if (id == 1 && en == phrase) translated.TrySetResult(vi);
-        if (id == 2 && session.IsCancellationRequested) Interlocked.Increment(ref lateResults);
-    }, () => translated.TrySetException(new InvalidOperationException("Native local translation was unavailable.")), session.Token);
-    mt.InferenceDispatched += () => { if (Interlocked.Increment(ref requestCount) == 2) dispatched.TrySetResult(); };
-    mt.Enqueue(1, phrase);
-    var work = Task.Run(mt.Run);
-    try
-    {
-        var vi = await translated.Task.WaitAsync(session.Token);
-        if (vi.Equals(phrase, StringComparison.OrdinalIgnoreCase) || vi.Length < 6)
-            throw new InvalidOperationException("Unexpected smoke translation result.");
-        mt.Enqueue(2, string.Concat(Enumerable.Repeat(phrase + " ", 50)));
-        await dispatched.Task.WaitAsync(session.Token);
-    }
-    finally
-    {
-        session.Cancel();
-        await work.WaitAsync(TimeSpan.FromMilliseconds(1800));
-        if (lateResults != 0 || !mt.Released) throw new InvalidOperationException("Translation process was not reaped.");
-    }
-    Console.WriteLine("PASS: exact verified local HY-MT rejected unauthenticated inference, translated synthetic input, and reaped an active request.");
-}

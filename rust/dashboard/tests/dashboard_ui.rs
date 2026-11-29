@@ -3,7 +3,7 @@
 //! builds or with `--features e2e`) drives the real page and writes its
 //! result to a file. Pixels are not inspected (needs human eyes); behaviour is.
 //!
-//! ONE test function on purpose (GUI tests must not run concurrently).
+//! GUI tests must not run concurrently because they share the desktop window class.
 #![cfg(any(debug_assertions, feature = "e2e"))]
 
 use serde_json::{json, Value};
@@ -688,6 +688,7 @@ for (const action of ['local_ai_setup_start', 'local_ai_setup_cancel']) {
     throw new Error('E2E must block production setup IPC: ' + action);
   }
 }
+
 "#, include_str!("js/local_ai_setup.js")),
     );
     assert_eq!(result, json!({"local_ai_setup":true}), "{result}");
@@ -716,4 +717,49 @@ for (const action of ['local_ai_setup_start', 'local_ai_setup_cancel']) {
         data.join("webview").exists(),
         "webview data dir under the sandboxed data dir"
     );
+}
+
+#[test]
+fn local_tools_fixture() {
+    assert!(
+        window().is_null(),
+        "a dashboard window is already open: close it before running this test"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().join("local");
+    let home = tmp.path().join("home");
+    let prof = tmp.path().join("prof");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&prof).unwrap();
+    fs::write(prof.join("settings.json"), "{}").unwrap();
+    let data = local.join("claude-usage");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("config.json"),
+        json!({
+            "profiles": [{"name": "p1", "path": prof.to_string_lossy()}],
+            "autostart": false,
+            "widget_theme": "light"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        data.join("usage_cache.json"),
+        json!({"ts": 0, "block_enabled": false, "block_pct": 95, "warn_pct": 80,
+               "busy": [], "refresh": null, "profiles": {}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let (local_tools_window, result) = run_script(
+        &local,
+        &home,
+        tmp.path(),
+        "local_tools",
+        include_str!("js/local_tools.js"),
+    );
+    assert_eq!(result, json!({"local_tools": true}), "{result}");
+    drop(local_tools_window);
+    wait_for("local tools window gone", 5, || window().is_null());
 }

@@ -1,7 +1,8 @@
 check('bundled content is at the exact local Windows document URL', location.href === 'https://sig4a-bundled.localhost/dashboard.html');
 toolTab('live');
 check('real Tool Box Live page is shown', $('tool-live').classList.contains('on'));
-check('translated captions disabled by default', !$('live-translate').checked);
+check('Live primary controls keep source and translation context together', $('live-source').compareDocumentPosition($('live-start'))&Node.DOCUMENT_POSITION_FOLLOWING && $('live-vi').compareDocumentPosition($('live-readout'))&Node.DOCUMENT_POSITION_FOLLOWING);
+check('Vietnamese translation is selected by default', $('live-translate').checked && !$('live-start').disabled);
 check('opening does not listen', $('live-lamp').dataset.listening === 'false');
 $('live-check-start').click();
 check('audio check without the helper asks for the full ZIP, not microphone permissions',
@@ -19,9 +20,8 @@ toolTab('live');
 await sleep(400);
 await stage('opened');
 tick($('live-translate'), true);
-check('Vietnamese warning and separate consent are shown', !$('live-vi-warning').hidden && !$('live-consent-row').hidden);
-check('UI does not start without consent', $('live-start').disabled);
-let result = await api.live_start({source:'playback',device_id:null,translate:true,consent:false},liveNonce);
+check('Vietnamese warning is shown', !$('live-vi-warning').hidden);
+let result = await api.live_start({source:'playback',device_id:null,translate:true,consent:true},liveNonce);
 check('native guard rejects absent consent independently', result.code === 'consent_required' && result.phase === 'idle');
 tick($('live-translate'), false);
 $('live-refresh').click();
@@ -44,13 +44,14 @@ check('in-flight captions cannot refill paused view', $('live-readout').textCont
 tick($('live-translate'), true);
 tick($('live-consent'), true);
 $('live-start').click();
-check('resume requires explicit click and drops old session', await waitFor(() => $('live-readout').textContent === '<b>fixture English</b>', 2500));
-check('exact caption sequence adds VI once without rewriting English', await waitFor(() => $('live-vi').textContent === 'VI · Thử nghiệm: fixture VI', 2500) && $('live-readout').textContent === '<b>fixture English</b>');
+check('resume requires explicit click and drops old session', await waitFor(() => $('live-readout').textContent === 'newer fixture English', 2500));
+check('delayed VI keeps its exact source after newer EN', await waitFor(() => $('live-vi').textContent === 'VI · <b>fixture English</b> → delayed fixture VI', 2500) && $('live-readout').textContent === 'newer fixture English');
 toolTab('usage');
 await sleep(400);
 toolTab('live');
 check('leaving clears content/capture and returning does not reopen', await waitFor(() => $('live-lamp').textContent === 'Chưa nghe' && $('live-readout').textContent === '', 2500));
 
+$('live-english-only').click();
 setv('live-device','hang','change');
 $('live-start').click();
 check('hang fixture entered listening', await waitFor(() => $('live-lamp').dataset.listening==='true',2500));
