@@ -47,7 +47,7 @@ static class GemmaCaptionSmoke
             if (seq == 2) done.Cancel();
             else if (!lookahead) worker!.Enqueue(2, second);
         }
-        worker = new OfflineTranslation(Collect, (seq, en) => Collect(seq, en, null), () => {}, done.Token);
+        worker = new OfflineTranslation(Collect, (seq, en, _) => Collect(seq, en, null), () => {}, done.Token);
         worker.Enqueue(1, first);
         var task = worker.RunQueue(client);
         if (lookahead) worker.Enqueue(2, second);

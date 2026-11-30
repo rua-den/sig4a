@@ -48,6 +48,17 @@ fn main() {
                 send(format!(r#"{{"v":1,"type":"caption_skip","session":{id},"seq":2,"en":"newer fixture English"}}"#));
                 sequence(id, 3, "following English", "null");
                 sequence(id, 3, "following English", r#""following VI""#);
+                std::thread::sleep(Duration::from_millis(400));
+                sequence(id, 4, "evicted English", "null");
+                send(format!(r#"{{"v":1,"type":"caption_skip","session":{id},"seq":4,"en":"evicted English","reason":"evicted"}}"#));
+                sequence(id, 5, "empty English", "null");
+                send(format!(r#"{{"v":1,"type":"caption_skip","session":{id},"seq":5,"en":"empty English","reason":"empty"}}"#));
+                std::thread::sleep(Duration::from_millis(400));
+                sequence(id, 6, "later English", "null");
+                sequence(id, 6, "later English", r#""later VI""#);
+                std::thread::sleep(Duration::from_millis(400));
+                send(format!(r#"{{"v":1,"type":"error","session":{id},"code":"translation_unavailable"}}"#));
+                sequence(id, 7, "after disconnect English", "null");
             } else {
                 caption(id, "<b>fixture English</b>");
             }

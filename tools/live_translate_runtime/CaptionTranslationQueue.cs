@@ -5,7 +5,7 @@ using System.Threading.Channels;
 namespace Sig4a.LiveTranslation;
 
 // Owned by a single capture session. Enqueue runs on the recognizer's thread only.
-sealed class CaptionTranslationQueue(TimeProvider? timeProvider = null)
+sealed class CaptionTranslationQueue(TimeProvider? timeProvider = null, Action<long, string>? itemDropped = null)
 {
     internal const int ContextBytesPerSegment = 320;
     internal static readonly TimeSpan ContinuationLimit = TimeSpan.FromSeconds(1);
@@ -20,7 +20,8 @@ sealed class CaptionTranslationQueue(TimeProvider? timeProvider = null)
     readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     readonly Queue<string> history = new(2);
     readonly Channel<CaptionJob> queue = Channel.CreateBounded<CaptionJob>(
-        new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+        new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest },
+        job => itemDropped?.Invoke(job.Seq, job.En));
     CaptionJob? prior;
     internal ChannelReader<CaptionJob> Reader => queue.Reader;
 

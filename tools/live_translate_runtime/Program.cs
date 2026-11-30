@@ -109,8 +109,12 @@ static class Program
 
     internal static void Translated(Session source, long seq, string en, string text)
     {
-        text = TextCap(text.Trim(), 2048);
-        if (text.Length == 0) return;
+        text = TextCap(text.Trim(), 2048).Trim();
+        if (text.Length == 0)
+        {
+            TranslationSkipped(source, seq, en, "empty");
+            return;
+        }
         lock (Gate)
         {
             if (closing || Active != source || source.Cancelled || !source.AcceptTranslation(seq)) return;
@@ -129,12 +133,13 @@ static class Program
         }
     }
 
-    internal static void TranslationSkipped(Session source, long seq, string en)
+    internal static void TranslationSkipped(Session source, long seq, string en, string reason)
     {
         lock (Gate)
         {
-            if (closing || Active != source || source.Cancelled || !source.AcceptTranslation(seq)) return;
-            Send(new { v = 1, type = "caption_skip", session = source.Id, en, seq });
+            if (closing || Active != source || source.Cancelled) return;
+            // A skipped row is terminal for that exact caption, not proof that newer work superseded in-flight older work.
+            Send(new { v = 1, type = "caption_skip", session = source.Id, en, seq, reason });
         }
     }
 

@@ -59,6 +59,18 @@ check('only a truncated VI row gets skipped; the following row still translates'
  liveRow('live-vi',3)?.textContent === 'following VI', 3000) &&
  liveRow('live-readout',2)?.textContent === 'newer fixture English' &&
  liveRow('live-readout',3)?.textContent === 'following English');
+check('evicted and empty rows show exact terminal labels while later translation continues',
+ await waitFor(() => liveRow('live-vi',4)?.textContent === 'Hàng đợi đầy' &&
+  liveRow('live-vi',5)?.textContent === 'Không có bản dịch' &&
+  liveRow('live-vi',6)?.textContent === 'later VI', 3000) &&
+ liveRow('live-readout',4)?.textContent === 'evicted English' &&
+ liveRow('live-readout',5)?.textContent === 'empty English' &&
+ liveRow('live-readout',6)?.textContent === 'later English');
+check('translation failure preserves prior VI and keeps English listening live',
+ await waitFor(() => $('live-status').textContent.includes('Không có bản dịch thử nghiệm') &&
+  liveRow('live-readout',7)?.textContent === 'after disconnect English', 3000) &&
+ liveRow('live-vi',6)?.textContent === 'later VI' &&
+ $('live-lamp').dataset.listening === 'true');
 toolTab('usage');
 await sleep(400);
 toolTab('live');

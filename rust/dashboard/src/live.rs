@@ -44,7 +44,7 @@ enum Message {
     Devices(Vec<Device>),
     Status(u64, bool),
     Caption(u64, String, Option<String>, Option<u64>),
-    CaptionSkip(u64, String, u64),
+    CaptionSkip(u64, String, u64, &'static str),
     Error(u64, &'static str),
     CheckStarted(u64),
     CheckStopped(u64, bool),
@@ -101,9 +101,16 @@ fn parse(bytes: &[u8]) -> Option<Message> {
             let seq = if let Some(seq) = v.get("seq") { Some(session(seq, false)?) } else { None };
             Some(Message::Caption(n, en, vi, seq))
         }
-        "caption_skip" if keys(&v, &["v","type","session","en","seq"], &[]) =>
+        "caption_skip" if keys(&v, &["v","type","session","en","seq"], &["reason"]) => {
+            let reason = match v.get("reason") {
+                None => "length",
+                Some(value) => match value.as_str()? {
+                    "length" => "length", "evicted" => "evicted", "empty" => "empty", _ => return None,
+                },
+            };
             Some(Message::CaptionSkip(session(&v["session"], false)?,
-                bounded(&v["en"], 2048)?.into(), session(&v["seq"], false)?)),
+                bounded(&v["en"], 2048)?.into(), session(&v["seq"], false)?, reason))
+        }
         "check_status" => match v["state"].as_str()? {
             "started" if keys(&v, &["v","type","session","state"], &[]) =>
                 Some(Message::CheckStarted(session(&v["session"], false)?)),
@@ -400,7 +407,7 @@ struct TranscriptLine {
     seq: u64,
     en: String,
     vi: Option<String>,
-    vi_skipped: bool,
+    vi_skip_reason: Option<&'static str>,
 }
 #[derive(Default)]
 struct AudioCheck {
@@ -705,7 +712,7 @@ impl Live {
                     (Some(seq), Some(vi)) => {
                         if self.translate && self.caption.seq.is_some_and(|current| seq <= current)
                             && self.translation.seq.is_none_or(|old| seq > old) {
-                            if let Some(line) = self.transcript.iter_mut().find(|line| line.seq == seq && line.en == en && !line.vi_skipped) {
+                            if let Some(line) = self.transcript.iter_mut().find(|line| line.seq == seq && line.en == en && line.vi_skip_reason.is_none()) {
                                 line.vi = Some(vi.clone());
                                 self.transcript_version += 1;
                                 self.translation = Caption {en,vi:Some(vi),seq:Some(seq)};
@@ -716,7 +723,7 @@ impl Live {
                     (Some(seq), None) => {
                         if self.caption.seq.is_none_or(|old| seq > old) {
                             self.caption = Caption {en,vi:None,seq:Some(seq)};
-                            self.transcript.push_back(TranscriptLine {seq,en:self.caption.en.clone(),vi:None,vi_skipped:false});
+                            self.transcript.push_back(TranscriptLine {seq,en:self.caption.en.clone(),vi:None,vi_skip_reason:None});
                             if self.transcript.len() > TRANSCRIPT_MAX { self.transcript.pop_front(); }
                             self.transcript_version += 1;
                         }
@@ -727,11 +734,11 @@ impl Live {
                     _ => {}
                 }
             }
-            Message::CaptionSkip(n, en, seq)
+            Message::CaptionSkip(n, en, seq, reason)
                 if n == self.generation && self.phase == Phase::Listening && !self.checking && self.translate => {
                 if let Some(line) = self.transcript.iter_mut()
-                    .find(|line| line.seq == seq && line.en == en && line.vi.is_none() && !line.vi_skipped) {
-                    line.vi_skipped = true;
+                    .find(|line| line.seq == seq && line.en == en && line.vi.is_none() && line.vi_skip_reason.is_none()) {
+                    line.vi_skip_reason = Some(reason);
                     self.transcript_version += 1;
                 }
             }
@@ -790,7 +797,10 @@ impl Live {
         if requested.is_some_and(|seen| seen != self.transcript_version) {
             state["transcript"] = json!(self.transcript.iter().map(|line| {
                 let mut row = json!({"seq":line.seq,"en":line.en,"vi":line.vi});
-                if line.vi_skipped { row["vi_skipped"] = json!(true); }
+                if let Some(reason) = line.vi_skip_reason {
+                    row["vi_skipped"] = json!(true);
+                    row["vi_skip_reason"] = json!(reason);
+                }
                 row
             }).collect::<Vec<_>>());
         }
@@ -810,6 +820,12 @@ mod tests {
         assert!(parse(br#"{"v":1,"type":"status","session":1,"state":"started","url":"https://example.com"}"#).is_none());
         assert!(parse(br#"{"v":1,"type":"error","session":1,"code":"arbitrary"}"#).is_none());
         assert!(parse(br#"{"v":1,"type":"caption","session":1,"en":"x","vi":null}"#).is_some());
+        assert!(matches!(parse(br#"{"v":1,"type":"caption_skip","session":1,"en":"x","seq":1}"#), Some(Message::CaptionSkip(1, _, 1, "length"))));
+        assert!(matches!(parse(br#"{"v":1,"type":"caption_skip","session":1,"en":"x","seq":1,"reason":"evicted"}"#), Some(Message::CaptionSkip(1, _, 1, "evicted"))));
+        for reason in [r#"null"#, r#"true"#, r#"7"#, r#""other""#] {
+            let line = format!(r#"{{"v":1,"type":"caption_skip","session":1,"en":"x","seq":1,"reason":{reason}}}"#);
+            assert!(parse(line.as_bytes()).is_none());
+        }
     }
 
     #[test]
@@ -866,10 +882,10 @@ mod tests {
     fn truncated_vietnamese_marks_only_the_matching_row_and_recovers() {
         let mut live = Live { generation: 4, phase: Phase::Listening, translate: true, ..Live::default() };
         live.event(Message::Caption(4, "long".into(), None, Some(1))).unwrap();
-        let skip = |n, en: &str| Message::CaptionSkip(n, en.into(), 1);
+        let skip = |n, en: &str| Message::CaptionSkip(n, en.into(), 1, "length");
         live.event(skip(3, "long")).unwrap();
         live.event(skip(4, "wrong")).unwrap();
-        assert!(!live.transcript[0].vi_skipped);
+        assert!(live.transcript[0].vi_skip_reason.is_none());
         live.event(parse(br#"{"v":1,"type":"caption_skip","session":4,"en":"long","seq":1}"#).unwrap()).unwrap();
         let version = live.transcript_version;
         live.event(skip(4, "long")).unwrap();
@@ -882,6 +898,18 @@ mod tests {
         assert_eq!(live.transcript[1].vi.as_deref(), Some("ngắn"));
         assert!(live.translate);
         assert!(parse(br#"{"v":1,"type":"caption_skip","session":4,"en":"long","seq":0}"#).is_none());
+    }
+
+    #[test]
+    fn evicted_skip_does_not_block_older_in_flight_translation() {
+        let mut live = Live { generation: 8, phase: Phase::Listening, translate: true, ..Live::default() };
+        live.event(Message::Caption(8, "first".into(), None, Some(1))).unwrap();
+        live.event(Message::Caption(8, "second".into(), None, Some(2))).unwrap();
+        live.event(Message::CaptionSkip(8, "second".into(), 2, "evicted")).unwrap();
+        live.event(Message::Caption(8, "first".into(), Some("một".into()), Some(1))).unwrap();
+        assert_eq!(live.transcript[0].vi.as_deref(), Some("một"));
+        assert_eq!(live.transcript[1].vi_skip_reason, Some("evicted"));
+        assert_eq!(live.call("live_state", &json!({"transcript_since":0}))["transcript"][1]["vi_skip_reason"], "evicted");
     }
 
     #[test]
