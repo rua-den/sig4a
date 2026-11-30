@@ -1,6 +1,7 @@
 toolTab('live');
 check('opening never starts an audio check', $('live-check-result').hidden && $('live-check-stop').disabled);
 await stage('open');
+$('live-settings').querySelector('summary').click();
 $('live-refresh').click();
 check('fixture inventory is visible', await waitFor(() => $('live-device').options.length===8, 2500));
 const choose = id => setv('live-device',id,'change');
@@ -30,7 +31,7 @@ check('audible with pending model is distinct from unavailable and ready', await
 await waitIdle();setv('live-source','mic','change');await sleep(300);
 check('source change clears result and needs specific mic', $('live-check-result').hidden && $('live-check-start').disabled);
 choose('mic');await begin();
-check('sample is English-only literal text', await waitFor(() => !$('live-check-sample').hidden && $('live-check-sample').textContent==='<b>English sample</b>',2500) && !$('live-check-sample').firstElementChild && $('live-vi').hidden);
+check('sample is English-only literal text', await waitFor(() => !$('live-check-sample').hidden && $('live-check-sample').textContent==='<b>English sample</b>',2500) && !$('live-check-sample').firstElementChild && $('live-vi').childElementCount===0);
 setv('live-source','playback','change');
 check('changing the selected source stops and clears sample', await waitFor(() => $('live-check-result').hidden && $('live-check-start').disabled===false,2500));
 await sleep(500);

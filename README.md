@@ -48,7 +48,7 @@ Xem [trạng thái kiểm thử Windows và việc còn lại](docs/windows-hand
 
 Bản ZIP chuẩn cần .NET 8 SDK và PowerShell 7 trên máy **build**; khi giải nén, helper Windows x64 đi kèm không cần cài .NET. Nếu chỉ cần các công cụ cũ, dùng `build.ps1 -SkipLiveTranslate`.
 
-Sau khi giải nén trọn ZIP vào một thư mục Windows cục bộ (NTFS), vào **Tool Box → Live Translate → Cài model tiếng Anh**. Chỉ khi xác nhận và trang Live Translate còn hoạt động, app mới tải gói Sherpa-ONNX chính thức đã ghim (~310 MB, cần khoảng 450 MB trống). App xác minh gói và các tệp trước khi báo **sẵn sàng**; cài xong không tự mở micro hay nghe tiếng máy.
+Sau khi giải nén trọn ZIP vào một thư mục Windows cục bộ (NTFS), vào **Tool Box → Live Translate → Tuỳ chọn âm thanh và model → Cài model tiếng Anh**. Chỉ khi xác nhận và trang Live Translate còn hoạt động, app mới tải gói Sherpa-ONNX chính thức đã ghim (~310 MB, cần khoảng 450 MB trống). App xác minh gói và các tệp trước khi báo **sẵn sàng**; cài xong không tự mở micro hay nghe tiếng máy.
 
 Mở trang chỉ hiển thị **chưa xác minh**, không kiểm tra tệp, mở helper hay tải gì. **Kiểm tra model đã cài** chạy xác minh ngoại tuyến khi bấm, phân biệt thiếu helper, thiếu model và model không hợp lệ. Nếu cần sửa, app không tự ghi đè: sao lưu thư mục `live-translate/models` hoặc giải nén bản ZIP đầy đủ vào thư mục mới rồi cài lại. Cài đặt không hỗ trợ ổ mạng hoặc đường dẫn đi qua junction hay liên kết tượng trưng.
 
@@ -65,6 +65,8 @@ Nếu bật **Dịch tiếng Việt**, app chỉ dùng Ollama cục bộ đã c�
 Bản thử nghiệm ưu tiên câu tiếng Anh. Sai tên, số và ý phủ định vẫn có thể xảy ra; không dựa vào phụ đề để xác nhận quyết định quan trọng. Máy Windows CI không có thiết bị âm thanh vật lý; các kết quả thiết bị thật và bài chạy 60 phút được theo dõi riêng trong plan.
 
 ## Cài Local AI
+
+Thẻ **Kiểm tra sẵn sàng** trong Tổng quan chỉ chạy khi bấm **Kiểm tra**; mở dashboard không tự chạy helper âm thanh hoặc kết nối Local AI.
 
 Mở **Local AI** từ Tổng quan hoặc nút **Local AI readiness** trong **Cài đặt**. Chọn backend, địa chỉ và model. SIG4A chỉ gửi yêu cầu đến địa chỉ HTTP loopback (ví dụ `127.0.0.1` hoặc `localhost`), không dùng endpoint hoặc model cloud. OCR cần model hỗ trợ ảnh; nếu cần dịch tiếng Việt, chọn model phù hợp với tiếng Việt.
 

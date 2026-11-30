@@ -181,7 +181,7 @@ textarea:focus{outline:0;border-color:var(--accent)}
 <main>
 <div id="wrap">
  <nav class="toolnav" aria-label="Các khu vực chính"><button class="on" data-tool="overview" aria-current="page" onclick="toolTab('overview')">Tổng quan</button><button data-tool="ai" onclick="toolTab('ai')">Trợ lý AI</button><button data-tool="usage" onclick="toolTab('usage')">Claude Usage</button><button data-tool="live" onclick="toolTab('live')" hidden>Live Translate</button><button data-tool="cleaner" onclick="toolTab('cleaner')">Dọn ổ</button><button data-tool="settings" onclick="toolTab('settings')">Cài đặt</button></nav>
- <section class="toolpanel on" id="tool-overview"><div class="box"><div class="lbl">QUOTA ƯU TIÊN</div><div id="overview-quota"><div class="hdr">đang poll lần đầu...</div></div></div><div class="box" id="startup-readiness" hidden><div class="lbl">KIỂM TRA SẴN SÀNG</div><p class="hint" id="readiness-status" role="status">Đang kiểm tra sau khi dashboard hiển thị.</p><div class="quick-check-grid"><section class="quick-check-card"><h3>Claude</h3><p id="readiness-claude" class="hint"></p></section><section class="quick-check-card"><h3>Âm thanh Windows</h3><p id="readiness-audio" class="hint"></p></section><section class="quick-check-card"><h3>Local AI</h3><p id="readiness-ai" class="hint"></p></section><section class="quick-check-card"><h3>Live models</h3><p id="readiness-models" class="hint"></p></section></div><button class="b" id="readiness-rerun" type="button">Kiểm tra lại</button></div><div class="box"><div class="lbl">KANE'S TOOL BOX</div><div class="overview">
+ <section class="toolpanel on" id="tool-overview"><div class="box"><div class="lbl">QUOTA ƯU TIÊN</div><div id="overview-quota"><div class="hdr">đang poll lần đầu...</div></div></div><div class="box" id="startup-readiness" hidden><div class="lbl">KIỂM TRA SẴN SÀNG</div><p class="hint" id="readiness-status" role="status">Chưa kiểm tra. Bấm Kiểm tra để đọc trạng thái trên máy; không bắt đầu nghe.</p><div class="quick-check-grid"><section class="quick-check-card"><h3>Claude</h3><p id="readiness-claude" class="hint"></p></section><section class="quick-check-card"><h3>Âm thanh Windows</h3><p id="readiness-audio" class="hint"></p></section><section class="quick-check-card"><h3>Local AI</h3><p id="readiness-ai" class="hint"></p></section><section class="quick-check-card"><h3>Live models</h3><p id="readiness-models" class="hint"></p></section></div><button class="b" id="readiness-rerun" type="button">Kiểm tra</button></div><div class="box"><div class="lbl">KANE'S TOOL BOX</div><div class="overview">
   <button class="tile" onclick="toolTab('grammar')"><b>Grammar</b><span class="tile-hotkey" data-shortcut-hint="grammar">Ctrl+Alt+G</span><span>Kiểm tra ngữ pháp tiếng Anh, chỉnh sửa và sao chép kết quả.</span></button>
   <button class="tile" onclick="toolTab('translation')"><b>Translation</b><span class="tile-hotkey" data-shortcut-hint="translation">Ctrl+Alt+T</span><span>Dịch nhanh, mặc định sang tiếng Việt; có thể chọn English.</span></button>
   <button class="tile" onclick="toolTab('ocr')"><b>OCR</b><span class="tile-hotkey" data-shortcut-hint="ocr">Ctrl+Alt+O</span><span>Dán ảnh để nhận chữ. Dùng Win+Shift+S để chụp vùng màn hình.</span></button>
@@ -786,7 +786,7 @@ async function confirmCleanReview(){
 $('cleanlist').addEventListener('change',()=>{cancelCleanReview();syncCleanControls()});
 for(const id of ['croots','cdays','dmin'])$(id).addEventListener('input',()=>{cancelCleanReview();renderCleanConfig()});
 let activeRoute='overview',activeAi='grammar';
-let readinessBusy=false,readinessPainted=false,readinessAttempts=0,readinessDiag=null;
+let readinessBusy=false,readinessAttempts=0,readinessDiag=null;
 function renderReadiness(state){
  if(!state||window.__QUICK_MODE__)return;
  const ai=state.local_ai||{},audio=state.audio||{};
@@ -800,8 +800,7 @@ function renderReadiness(state){
  setText('readiness-status',audio.code?'Có lỗi khi liệt kê thiết bị; thử lại hoặc mở Live Translate.':'Đã hoàn tất kiểm tra chỉ đọc.');
 }
 async function runReadiness(refresh=false){if(readinessBusy||window.__QUICK_MODE__||!api)return;readinessBusy=true;$('readiness-rerun').disabled=true;setText('readiness-status','Đang kiểm tra trạng thái chỉ đọc…');try{const result=await api.startup_readiness(refresh);const raw=result?.local_ai||{},configured=typeof effectiveAi==='function'?effectiveAi():{endpoint:raw.local_ai_endpoint,backend:raw.local_ai_backend,model:raw.local_ai_model};if((refresh||!readinessDiag)&&configured.endpoint&&configured.backend&&configured.model)try{readinessDiag=await api.local_ai_diagnostics(configured.endpoint,configured.backend,configured.model)}catch(_){readinessDiag={server:'unknown',model_status:'unknown'}}if(readinessDiag)result.local_ai_diagnostics=readinessDiag;renderReadiness(result);if(result?.audio?.listing&&readinessAttempts++<20)setTimeout(()=>runReadiness(false),250)}catch(_){setText('readiness-status','Không kết nối được. Thử lại.')}finally{readinessBusy=false;$('readiness-rerun').disabled=false}}
-let readinessPending=false;
-function scheduleReadiness(){if(readinessPainted||window.__QUICK_MODE__||window.__E2E_MODE__)return;readinessPainted=true;readinessPending=true;readinessAttempts=0;$('startup-readiness').hidden=false;requestAnimationFrame(()=>setTimeout(()=>{if(readinessPending&&activeRoute==='overview'){readinessPending=false;void runReadiness(true)}},900))}
+function showReadiness(){if(!window.__QUICK_MODE__&&!window.__E2E_MODE__)$('startup-readiness').hidden=false}
 $('readiness-rerun').addEventListener('click',()=>{readinessAttempts=0;void runReadiness(true)});
 let settingsTab='gen',qcSaved=null,qcNonce=null,qcBusy=false,qcReady=false,qcRun=0,qcOpenEpoch=0,qcOpening=false;
 const qcActive=()=>activeRoute==='settings'&&settingsTab==='quick-check-settings'&&!window.__QUICK_MODE__;
@@ -965,7 +964,6 @@ function toolTab(t){
   document.querySelector('.toolnav [aria-current="page"]')?.focus({preventScroll:true});
  }
  if(t==='localai')void pollAiSetup();
- if(route==='overview'&&!readinessBusy&&!window.__E2E_MODE__){const refresh=readinessPending;readinessPending=false;void runReadiness(refresh)}
  fit(true)
 }
 // Only this view polls. Polling and navigating never request the helper to launch.
@@ -1053,7 +1051,7 @@ function syncLiveControls(){
  $('live-source').disabled=sourceLocked;$('live-device').disabled=sourceLocked;
  $('live-translate').disabled=work;$('live-consent').disabled=work;$('live-english-only').disabled=work||modelWork;
  const vi=$('live-translate').checked;
- $('live-vi').dataset.placeholder=vi?'Đang chờ bản dịch…':'Đang tắt dịch tiếng Việt.';
+ $('live-vi').dataset.placeholder=checkActive?'Không dịch trong lần thử âm thanh.':vi?'Đang chờ bản dịch…':'Đang tắt dịch tiếng Việt.';
  const sourceName=$('live-source').value==='mic'?'Micro':'Tiếng máy';
  const badge=$('live-source-badge');if(badge.textContent!==sourceName)badge.textContent=sourceName;
  $('live-vi-warning').hidden=!vi;
@@ -1971,5 +1969,5 @@ if(window.__QUICK_MODE__){
 initResize();
 window.addEventListener('pywebviewready',()=>{if(window.__QUICK_MODE__){api.page_ready();return}
  if(location.search==='?view=quick-check'){toolTab('settings');tab('quick-check-settings')}
- hookStatus();poll().then(syncWin).finally(()=>{api.page_ready();scheduleReadiness()})});   // fresh data + size first, then the window is shown
+ hookStatus();poll().then(syncWin).finally(()=>{api.page_ready();showReadiness()})});   // fresh data + size first, then the window is shown
 </script></body></html>
