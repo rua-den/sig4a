@@ -1138,7 +1138,7 @@ function renderLiveTranscript(state){
  liveTranscriptKey=key;
  renderLivePane($('live-readout'),rows,x=>x.en);
  renderLivePane($('live-vi'),translate?rows:[],x=>x.vi||
-  (state.code==='translation_unavailable'?'Không dịch được':x.seq!==null&&x.seq<state.vi_seq?'Đã bỏ qua':'Đang chờ dịch'),x=>!x.vi);
+  (x.vi_skipped===true?'Đã bỏ qua: bản dịch quá dài':state.code==='translation_unavailable'?'Không dịch được':x.seq!==null&&x.seq<state.vi_seq?'Đã bỏ qua':'Đang chờ dịch'),x=>!x.vi);
 }
 function renderLivePane(pane,rows,textFor,pending=()=>false){
  const follow=pane.scrollHeight-pane.scrollTop-pane.clientHeight<36;

@@ -53,7 +53,12 @@ check('both English rows remain and delayed VI attaches to the exact first row',
  await waitFor(() => liveRow('live-vi',1)?.textContent === 'delayed fixture VI', 2500) &&
  liveRow('live-readout',1)?.textContent === '<b>fixture English</b>' &&
  liveRow('live-readout',2)?.textContent === 'newer fixture English' &&
- liveRow('live-vi',2)?.textContent === 'Đang chờ dịch');
+ ['Đang chờ dịch','Đã bỏ qua: bản dịch quá dài'].includes(liveRow('live-vi',2)?.textContent));
+check('only a truncated VI row gets skipped; the following row still translates',
+ await waitFor(() => liveRow('live-vi',2)?.textContent === 'Đã bỏ qua: bản dịch quá dài' &&
+ liveRow('live-vi',3)?.textContent === 'following VI', 3000) &&
+ liveRow('live-readout',2)?.textContent === 'newer fixture English' &&
+ liveRow('live-readout',3)?.textContent === 'following English');
 toolTab('usage');
 await sleep(400);
 toolTab('live');

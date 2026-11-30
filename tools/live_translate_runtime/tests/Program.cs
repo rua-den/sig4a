@@ -3,6 +3,12 @@ using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args is ["--local-gemma-live-fixture"])
+{
+    await GemmaCaptionSmoke.Run();
+    return;
+}
+
 if (args is ["--stuck-sampler"])
 {
     // Test executable only: the real guard exit is called with a stuck decoder,
@@ -110,3 +116,4 @@ finally { if (!guardChild.HasExited) guardChild.Kill(entireProcessTree: true); }
 Console.WriteLine("Stuck sampler subprocess used the production retirement decision: exited without ACK; no capture opened.");
 
 await CaptionContextSmoke.Run();
+await CaptionRecoverySmoke.Run();
