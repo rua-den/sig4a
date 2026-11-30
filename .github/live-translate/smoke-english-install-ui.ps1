@@ -30,7 +30,7 @@ function Node([long]$Parent,[string]$Id,[string]$Name='', [string]$Kind='',[stri
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    foreach ($arg in @('-NoProfile','-STA','-File',$Uia,'-Hwnd',"$Parent",'-Mode',$Mode)) {
+    foreach ($arg in @('-NoProfile','-STA','-File',$Uia,'-Hwnd',"$Parent",'-Mode',$Mode,'-ExpectedRootPid',"$($Dashboard.Id)")) {
         [void]$start.ArgumentList.Add($arg)
     }
     foreach ($entry in @(@('-Id',$Id),@('-Name',$Name),@('-Kind',$Kind))) {
@@ -48,19 +48,24 @@ function Node([long]$Parent,[string]$Id,[string]$Name='', [string]$Kind='',[stri
         return $output.GetAwaiter().GetResult() | ConvertFrom-Json
     } finally { $proc.Dispose() }
 }
-function Click-WebViewButton([string]$Id,[string]$Name='') {
+function Click-WebViewControl([string]$Id,[string]$Name='', [string]$Kind='Button') {
     [void][Sig4aPackageSmokeWin]::SetForegroundWindow($Window)
     $control = Wait-Until {
         if (![Sig4aPackageSmokeWin]::IsVisibleOwnedRoot($Window,[uint32]$Dashboard.Id)) { return }
-        $typed = Node ($Window.ToInt64()) $Id $Name 'Button'
+        $typed = Node ($Window.ToInt64()) $Id $Name $Kind
+        if (!$typed.found) {
+            # Tab focus scrolls controls below the fold into view on small windows.
+            [void](Node ($Window.ToInt64()) $Id $Name $Kind 'focus')
+            $typed = Node ($Window.ToInt64()) $Id $Name $Kind
+        }
         if ($typed.found -and $typed.enabled -and !$typed.offscreen) { $typed }
-    } 18 "WebView button is unavailable: $Id $Name" {
-        $state = Node ($Window.ToInt64()) $Id $Name 'Button' 'state'
+    } 18 "WebView control is unavailable: $Id $Name" {
+        $state = Node ($Window.ToInt64()) $Id $Name $Kind 'state'
         $windowSummary = [Sig4aPackageSmokeWin]::Describe($Window)
         "root=[$windowSummary]; foreground=$([Sig4aPackageSmokeWin]::GetForegroundWindow()); found=$($state.found); enabled=$($state.enabled); offscreen=$($state.offscreen); timedOut=$($state.timed_out); point=$($state.x),$($state.y)"
     }
     [void][Sig4aPackageSmokeWin]::SetForegroundWindow($Window)
-    if (![Sig4aPackageSmokeWin]::SetCursorPos($control.x,$control.y)) { throw 'Could not place the cursor on the real WebView button.' }
+    if (![Sig4aPackageSmokeWin]::SetCursorPos($control.x,$control.y)) { throw 'Could not place the cursor on the real WebView control.' }
     [Sig4aPackageSmokeWin]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
     [Sig4aPackageSmokeWin]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
 }
@@ -109,18 +114,29 @@ function Ensure-NoSetup() {
 # Use actual process observation with no logs containing raw URLs or audio.
 $subscription = Register-CimIndicationEvent -Namespace 'root/cimv2' -SourceIdentifier $trace -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'Sig4a.LiveTranslate.exe'"
 try {
-    Click-WebViewButton '' '^Live Translate$'
+    Click-WebViewControl '' '^Live Translate$'
     # Merely opening the page performs no launch, model access, or install.
     Ensure-NoSetup
-    Click-WebViewButton 'live-model-install' '^Cài model tiếng Anh$'
+    $closedInstall = Node ($Window.ToInt64()) 'live-model-install' '^Cài model tiếng Anh$' 'Button' 'state'
+    if ($closedInstall.found -and !$closedInstall.offscreen) {
+        throw 'English model install control should be hidden before expanding Live Options.'
+    }
+    # Chromium can expose a disclosure as a non-Button UIA type.
+    Click-WebViewControl '' '^Tuỳ chọn âm thanh và model$' ''
+    [void](Wait-Until {
+        $install = Node ($Window.ToInt64()) 'live-model-install' '^Cài model tiếng Anh$' 'Button' 'state'
+        if ($install.found -and $install.enabled) { $true }
+    } 18 'Expanded Live Options did not expose the English model installer.')
+    Ensure-NoSetup
+    Click-WebViewControl 'live-model-install' '^Cài model tiếng Anh$'
     $declined = Dialog
     Answer-NativeConsent $declined 7
     Ensure-NoSetup
-    'PASS: opening Live Translate and declining native consent did not launch an installer or stage assets.'
+    'PASS: opening Live Translate, expanding Live Options and declining native consent did not launch an installer or stage assets.'
 
     # Stale ownership regression: invalidate the actual owned renderer while
     # the dialog is open. Reply YES only to the verified same-PID native dialog.
-    Click-WebViewButton 'live-model-install' '^Cài model tiếng Anh$'
+    Click-WebViewControl 'live-model-install' '^Cài model tiếng Anh$'
     $stale = Dialog
     [void][Sig4aPackageSmokeWin]::ShowWindow($Window,0)
     if ([Sig4aPackageSmokeWin]::IsWindowVisible($Window)) { throw 'Fixture could not hide the ordinary owned renderer.' }
@@ -130,7 +146,7 @@ try {
     [void][Sig4aPackageSmokeWin]::SetForegroundWindow($Window)
     'PASS: accepting after ordinary renderer disappearance did not start the setup process.'
 
-    Click-WebViewButton 'live-model-install' '^Cài model tiếng Anh$'
+    Click-WebViewControl 'live-model-install' '^Cài model tiếng Anh$'
     $accepted = Dialog
     Answer-NativeConsent $accepted 6
     [void](Wait-Until {

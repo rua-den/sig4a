@@ -28,9 +28,17 @@ try{
  const c=ocrCanvas;const before=c.getContext('2d').getImageData(0,0,1,1).data[0];
  document.getElementById('ocr-mode-redact').click();
  c.setPointerCapture=()=>{};c.onpointerdown({offsetX:0,offsetY:0,pointerId:1});c.onpointerup({offsetX:5,offsetY:5,pointerId:1});
- const after=c.getContext('2d').getImageData(0,0,1,1).data[0];check(after<before,'redaction did not change canvas pixel');
+ const after=c.getContext('2d').getImageData(0,0,1,1).data[0];check(after===5,'redaction was not opaque');
  document.getElementById('ocr-undo').click();const restored=c.getContext('2d').getImageData(0,0,1,1).data[0];check(restored===before,'undo did not redraw base image');
  const png=c.toDataURL('image/png');check(png.startsWith('data:image/png;base64,'),'PNG export was not encoded');
+ ctx.fillStyle='#abc';ctx.fillRect(0,0,10,10);
+ setOcrImage(canvas.toDataURL('image/png'));await sleep(80);
+ check(document.getElementById('ocr-mode-redact').getAttribute('aria-pressed')==='false' &&
+       document.getElementById('ocr-mode-highlight').getAttribute('aria-pressed')==='true' &&
+       ocrRects.length===0,'replacing the image did not reset the visible OCR mode');
+ document.getElementById('ocr-mode-redact').click();
+ c.onpointerdown({offsetX:0,offsetY:0,pointerId:1});c.onpointerup({offsetX:5,offsetY:5,pointerId:1});
+ check(c.getContext('2d').getImageData(0,0,1,1).data[0]===5,'redacting the replacement image was not opaque');
  setOcrImage(null);check(document.getElementById('ocr-editor').hidden&&!ocrBaseImage,'removing image did not clear editor state');
  return {local_tools:true};
 }catch(e){return {error:String(e)}}

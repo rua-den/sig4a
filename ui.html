@@ -1330,14 +1330,18 @@ function ensureOcrEditor(){
  wrap.id='ocr-editor';wrap.className='ocr-editor';wrap.hidden=true;
  wrap.innerHTML='<canvas id="ocr-canvas" aria-label="Ảnh chỉnh sửa OCR"></canvas><div class="toolactions"><button class="b" id="ocr-mode-highlight" type="button">Đánh dấu</button><button class="b" id="ocr-mode-redact" type="button">Che vùng</button><button class="b" id="ocr-undo" type="button" disabled>Hoàn tác</button><button class="b" id="ocr-export-clipboard" type="button">Sao chép ảnh</button><button class="b" id="ocr-export-png" type="button">Xuất PNG</button><button class="b p" id="ocr-use-edited" type="button">Dùng ảnh đã sửa cho OCR</button></div><span class="hint">Kéo trên ảnh để đánh dấu hoặc che. Dữ liệu chỉ nằm trên máy.</span>';
  host.insertBefore(wrap,$('ocr-status'));ocrCanvas=$('ocr-canvas');ocrCtx=ocrCanvas.getContext('2d');
- const setMode=mode=>{ocrEditMode=mode;$('ocr-mode-highlight').setAttribute('aria-pressed',String(mode==='highlight'));$('ocr-mode-redact').setAttribute('aria-pressed',String(mode==='redact'))};
- $('ocr-mode-highlight').onclick=()=>setMode('highlight');$('ocr-mode-redact').onclick=()=>setMode('redact');
+ $('ocr-mode-highlight').onclick=()=>setOcrEditMode('highlight');$('ocr-mode-redact').onclick=()=>setOcrEditMode('redact');
  $('ocr-undo').onclick=()=>{if(ocrRects.length){ocrRects.pop();redrawOcrEditor()}};
  const exportPng=()=>ocrCanvas.toBlob(blob=>{if(!blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='kane-ocr-edit.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)},'image/png');
  $('ocr-export-png').onclick=exportPng;
  $('ocr-export-clipboard').onclick=async()=>{try{const blob=await new Promise(r=>ocrCanvas.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);toast('Đã sao chép ảnh')}catch(e){toast('Không sao chép được ảnh')}};
  $('ocr-use-edited').onclick=()=>{setOcrImage(ocrCanvas.toDataURL('image/png'));toast('Đã chọn ảnh đã sửa')};
- setMode('highlight');
+ setOcrEditMode('highlight');
+}
+function setOcrEditMode(mode){
+ ocrEditMode=mode;
+ $('ocr-mode-highlight').setAttribute('aria-pressed',String(mode==='highlight'));
+ $('ocr-mode-redact').setAttribute('aria-pressed',String(mode==='redact'));
 }
 let ocrBaseImage=null,ocrRects=[];
 function redrawOcrEditor(){if(!ocrCtx||!ocrBaseImage)return;ocrCtx.clearRect(0,0,ocrCanvas.width,ocrCanvas.height);ocrCtx.drawImage(ocrBaseImage,0,0);for(const rect of ocrRects){ocrCtx.fillStyle=rect.mode==='redact'?'#050505':'rgba(250,178,131,.35)';ocrCtx.fillRect(rect.x,rect.y,rect.w,rect.h)}$('ocr-undo').disabled=!ocrRects.length}
@@ -1360,7 +1364,7 @@ function setOcrImage(data){
  ocrImage=data;
  ocrImageVersion++;
  ensureOcrEditor();
- ocrDrawStart=null;ocrEditMode='highlight';ocrBaseImage=null;ocrRects=[];$('ocr-editor').hidden=true;
+ ocrDrawStart=null;setOcrEditMode('highlight');ocrBaseImage=null;ocrRects=[];$('ocr-editor').hidden=true;
  ocrCanvas.width=0;ocrCanvas.height=0;
  queuedOcr=null;
  resetOcrTranslation();
