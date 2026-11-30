@@ -1,0 +1,15 @@
+# Sig4a Windows status · 2026-11-29
+
+## Verified on Windows
+
+- Live Translate defaults to English → Vietnamese. Sherpa-ONNX recognizes English and the helper requests `gemma4:e2b:local` from Ollama 0.40.13 or newer on `127.0.0.1:11434`. The helper verifies the executable signature and signer name, pins the process identity, and bounds local requests. If Vietnamese translation is unavailable, English captions continue.
+- A playback test with [the TED-Ed YouTube video](https://www.youtube.com/watch?v=N2uQWfV6Jr4) matched eight visible Vietnamese captions with their Sherpa segments. The two median estimates were 3.36 s from the recognizer endpoint and 4.13 s from the last token timestamp. The test used the default Windows playback device. The estimates bracket the likely speech-end delay, with no manual audio annotation or cold-start benchmark. The final build displayed the correct year 2016 and stripped the model's outer caption tags. Several English recognition errors still caused incorrect translations.
+- Harper is the primary Grammar action. The Windows tray shortcut checked a test field with and without a selection and skipped a password field. If a control does not expose readable text through Windows UI Automation, Grammar opens with a blank draft for manual paste. The default shortcut is `Ctrl+Alt+G`. The test machine's configured shortcut was `Ctrl+Alt+D`.
+- Removed the Tencent HY-MT install and runtime path and the managed LiquidAI LFM preset and launcher. Migrate former built-in selections to Gemma while preserving unrelated manually selected configurations. Existing Ollama downloads are managed separately from Sig4a.
+- Release build, dashboard WebView2 tests, tray unit tests, helper setup/protocol/packaging checks, synthetic Sherpa inference, and the local Gemma regression passed. The local dashboard unit run excluded the test that binds a wildcard listener to avoid a Firewall prompt. No Public Firewall exception was added. The Windows binaries and measurement tools were local artifacts.
+
+## Next work
+
+1. Measure English recognition errors against a held-out, annotated set of clips. Separate ASR mistakes from translation mistakes, and test physical microphone and playback devices separately.
+2. Measure cold and warm end-to-end latency against manually annotated speech-end timestamps. Record skipped captions and accuracy alongside the latency. Keep the broader acceptance gates in `plan-live-translate.json` open until tested.
+3. Review the verified WinTrust signer lookup against the Rust trust helper and add a regression for Ollama disconnects while Live is running.

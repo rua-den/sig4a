@@ -34,7 +34,7 @@ Giữ **`claude-usage.exe` và `claude-usage-dashboard.exe` cạnh nhau** khi ch
 | `Ctrl+Alt+T` | Dịch sang tiếng Việt mặc định; chọn **English** nếu cần |
 | `Ctrl+Alt+O` | Mở bộ chọn vùng màn hình để nhận chữ |
 
-Với Grammar và Translation, bôi đen văn bản rồi bấm phím tắt. Popup tự gửi phần được chọn nếu ứng dụng nguồn hỗ trợ Windows UI Automation. Nếu không lấy được vùng chọn, popup đặt con trỏ vào ô nhập; dùng `Ctrl+V` hoặc nhập tay. Có thể mở hai công cụ này từ dashboard, sửa kết quả rồi bấm **Sao chép**. Khi xử lý lỗi, dùng **Thử lại** hoặc mở **Cài đặt Local AI**; văn bản đang soạn không bị xóa.
+Với Grammar và Translation, bôi đen văn bản rồi bấm phím tắt. Popup tự gửi phần được chọn nếu ứng dụng nguồn hỗ trợ Windows UI Automation; với ô nhập văn bản thông thường đang trống vùng chọn, Grammar đọc giá trị hiện tại và chạy Harper cục bộ ngay. Nếu không lấy được văn bản (hoặc điều khiển không an toàn), popup đặt con trỏ vào ô nhập; dùng `Ctrl+V` hoặc nhập tay. Không có thao tác tự động thay thế văn bản trong ứng dụng nguồn. Có thể mở hai công cụ này từ dashboard, sửa kết quả rồi bấm **Sao chép**. Khi xử lý lỗi, dùng **Thử lại** hoặc mở **Cài đặt Local AI**; văn bản đang soạn không bị xóa.
 
 Với OCR, kéo chọn vùng sau khi bấm phím tắt. Sau khi thả chuột, popup xuất hiện cạnh vùng đã chọn và tự nhận chữ. Bấm **Sao chép** để chép chữ nhận được, hoặc **Dịch** để dịch sang tiếng Việt ngay trong popup; **Sao chép bản dịch** chép riêng bản dịch. `Esc` trong bộ chọn sẽ hủy chụp: lần đầu không mở popup rỗng; nếu đang chụp lại từ popup, kết quả trước vẫn còn. Trong tab OCR của dashboard, cũng có thể dán ảnh PNG, JPEG hoặc WebP tối đa 6 MB, hoặc dùng **Chụp vùng màn hình**, rồi bấm **Nhận chữ**.
 
@@ -44,9 +44,11 @@ Mặc định popup OCR vẫn nổi khi bạn bấm sang ứng dụng khác. Đ�
 
 ## Live Translate (thử nghiệm)
 
+Xem [trạng thái kiểm thử Windows và việc còn lại](docs/windows-handoff.md).
+
 Bản ZIP chuẩn cần .NET 8 SDK và PowerShell 7 trên máy **build**; khi giải nén, helper Windows x64 đi kèm không cần cài .NET. Nếu chỉ cần các công cụ cũ, dùng `build.ps1 -SkipLiveTranslate`.
 
-Sau khi giải nén trọn ZIP vào một thư mục Windows cục bộ (NTFS), vào **Tool Box → Live Translate → Cài model tiếng Anh**. Chỉ khi xác nhận và trang Live Translate còn hoạt động, app mới tải gói Sherpa-ONNX chính thức đã ghim (~310 MB, cần khoảng 450 MB trống). App xác minh gói và các tệp trước khi báo **sẵn sàng**; cài xong không tự mở micro hay nghe tiếng máy.
+Sau khi giải nén trọn ZIP vào một thư mục Windows cục bộ (NTFS), vào **Tool Box → Live Translate → Tuỳ chọn âm thanh và model → Cài model tiếng Anh**. Chỉ khi xác nhận và trang Live Translate còn hoạt động, app mới tải gói Sherpa-ONNX chính thức đã ghim (~310 MB, cần khoảng 450 MB trống). App xác minh gói và các tệp trước khi báo **sẵn sàng**; cài xong không tự mở micro hay nghe tiếng máy.
 
 Mở trang chỉ hiển thị **chưa xác minh**, không kiểm tra tệp, mở helper hay tải gì. **Kiểm tra model đã cài** chạy xác minh ngoại tuyến khi bấm, phân biệt thiếu helper, thiếu model và model không hợp lệ. Nếu cần sửa, app không tự ghi đè: sao lưu thư mục `live-translate/models` hoặc giải nén bản ZIP đầy đủ vào thư mục mới rồi cài lại. Cài đặt không hỗ trợ ổ mạng hoặc đường dẫn đi qua junction hay liên kết tượng trưng.
 
@@ -58,24 +60,20 @@ pwsh -NoProfile -File .\live-translate\Provision-Model.ps1
 
 Vào **Tool Box → Live Translate**. Chọn **Tiếng máy** (mọi âm thanh phát qua thiết bị đã chọn) hoặc **Mic** (phải chọn đích danh). Chỉ **Bắt đầu** hoặc **Tiếp tục** mới mở nguồn. Mở trang/phím tắt không nghe; **Tạm dừng**, **Dừng**, chuyển nguồn hoặc rời trang sẽ dừng phiên. Không tự đổi sang mic nếu mất thiết bị. Âm thanh và phụ đề không được lưu hay gửi lên dịch vụ bên ngoài.
 
-Nếu muốn thử dòng tiếng Việt, đọc giấy phép và thông báo Tencent trong thư mục `live-translate/notices` (điều khoản của nhà phát hành không cấp quyền dùng tại EU, Anh hoặc Hàn Quốc), rồi cài model dịch riêng (~1,13 GB trọng số). Ở trang công cụ, bật **Dịch tiếng Việt (thử nghiệm)** trước khi bắt đầu. Tiếng Anh vẫn hiện trước; nếu model dịch không có hoặc bị lỗi, app báo và vẫn giữ phụ đề tiếng Anh.
-
-```powershell
-pwsh -NoProfile -File .\live-translate\Provision-Translation.ps1 -AcceptPublisherTerms
-```
-
-SIG4A là dự án độc lập do rua-den duy trì, không liên kết với Tencent và không được Tencent tài trợ hay bảo trợ. Model dịch không nằm trong ZIP.
+Nếu bật **Dịch tiếng Việt**, app chỉ dùng Ollama cục bộ đã cài sẵn tại `127.0.0.1:11434` với model cố định `gemma4:e2b`. Trước khi gửi bất kỳ phụ đề nào, helper xác minh listener loopback, kiểm tra `/api/tags` không chứa nội dung và yêu cầu đúng model local; không proxy, redirect, tải/pull, cloud fallback hay endpoint tùy ý. Tiếng Anh vẫn hiện trước; nếu Ollama/model không xác minh được, app báo và vẫn giữ phụ đề tiếng Anh.
 
 Bản thử nghiệm ưu tiên câu tiếng Anh. Sai tên, số và ý phủ định vẫn có thể xảy ra; không dựa vào phụ đề để xác nhận quyết định quan trọng. Máy Windows CI không có thiết bị âm thanh vật lý; các kết quả thiết bị thật và bài chạy 60 phút được theo dõi riêng trong plan.
 
 ## Cài Local AI
 
+Thẻ **Kiểm tra sẵn sàng** trong Tổng quan chỉ chạy khi bấm **Kiểm tra**; mở dashboard không tự chạy helper âm thanh hoặc kết nối Local AI.
+
 Mở **Local AI** từ Tổng quan hoặc nút **Local AI readiness** trong **Cài đặt**. Chọn backend, địa chỉ và model. SIG4A chỉ gửi yêu cầu đến địa chỉ HTTP loopback (ví dụ `127.0.0.1` hoặc `localhost`), không dùng endpoint hoặc model cloud. OCR cần model hỗ trợ ảnh; nếu cần dịch tiếng Việt, chọn model phù hợp với tiếng Việt.
 
-- **[Ollama](https://docs.ollama.com/windows)**: chạy Ollama trên Windows và dùng `http://127.0.0.1:11434`. Ví dụ để tải preset LiquidAI dùng thử OCR hoặc Grammar tiếng Anh:
+- **[Ollama](https://docs.ollama.com/windows)**: chạy Ollama trên Windows và dùng `http://127.0.0.1:11434`. Ví dụ để tải Gemma 4 E2B dùng thử các công cụ Local AI:
 
   ```powershell
-  ollama pull hf.co/LiquidAI/LFM2.5-VL-450M-GGUF:Q8_0
+  ollama pull gemma4:e2b
   ```
 
 - **[llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)**: chạy một bản `llama-server.exe` hỗ trợ model của bạn. Ví dụ CPU cho model vision có file GGUF và projector riêng; thay hai đường dẫn bằng các file tương ứng:
@@ -88,9 +86,7 @@ Mở **Local AI** từ Tổng quan hoặc nút **Local AI readiness** trong **C�
 
 Bấm **Kiểm tra kết nối** hoặc **Lấy model**, chọn ID đã nạp, rồi bấm **Thử model với ảnh mẫu** và **Lưu Local AI**. Kết nối được chưa có nghĩa là model đọc được ảnh. Nếu gặp lỗi, kiểm tra server, cổng và model theo trạng thái hiển thị rồi thử lại.
 
-Nếu muốn tray tự chạy preset LFM, đặt `llama-server.exe` cạnh file tray hoặc trong `PATH`, bật **Dùng model LFM đi kèm (cố định)** rồi bấm **Lưu Local AI**. Tray dùng `127.0.0.1:18080`, model `lfm25-vl-q8`; lần đầu có thể tải model. Kiểm tra lại khi server đã sẵn sàng. Nếu tray báo không kết nối được, kiểm tra binary rồi tắt/bật tùy chọn (lưu sau mỗi lần đổi) để thử lại. Thoát tray sẽ dừng server do tray mở, không dừng server khởi chạy bên ngoài.
-
-**Đổi model**: tắt tùy chọn model LFM cố định, chọn backend và model ngoài, rồi bấm **Lưu Local AI**. Ví dụ với Gemma 4 E2B: cập nhật Ollama nếu cần, chạy `ollama pull gemma4:e2b`, chọn **Ollama** và nhập `gemma4:e2b`. Bản Ollama Windows khoảng 4,6 GB; không tự tải trong SIG4A. SIG4A dùng model đã chọn cho các công cụ Local AI (không thay đổi model của Live Translate). Dùng server do chính bạn quản lý cho tài liệu nhạy cảm; loopback không đảm bảo một server bên ngoài không tự chuyển tiếp nội dung.
+Chọn backend và model ngoài rồi bấm **Lưu Local AI** nếu muốn đổi cấu hình. Gemma 4 E2B là mặc định; cập nhật Ollama nếu cần và chạy `ollama pull gemma4:e2b`. Bản Ollama Windows khoảng 4,6 GB; không tự tải trong SIG4A. SIG4A dùng model đã chọn cho các công cụ Local AI (không thay đổi model của Live Translate). Dùng server do chính bạn quản lý cho tài liệu nhạy cảm; loopback không đảm bảo một server bên ngoài không tự chuyển tiếp nội dung.
 
 Có thể sửa riêng prompt **Grammar**, **Dịch** và **OCR** trong **Local AI**, rồi bấm **Lưu Local AI**. Dùng `{text}` để chèn văn bản và `{target}` để chèn ngôn ngữ đích trong prompt dịch. Dùng nút khôi phục prompt mặc định nếu muốn quay lại cấu hình ban đầu. Không có fallback sang dịch vụ ngoài.
 
@@ -149,7 +145,7 @@ trình tự khởi động cùng Windows; model `gemma4:e2b` tải thêm khoản
 SIG4A không tự đồng ý điều khoản, không nâng cấp Ollama và không gửi dữ liệu
 OCR/dịch trong quá trình cài.
 
-Nếu cần cài Ollama, hãy tự thoát Ollama và server llama.cpp (kể cả LFM đi kèm),
+Nếu cần cài Ollama, hãy tự thoát Ollama và server llama.cpp,
 rồi đừng mở lại trong lúc cài. [Trình cài Ollama](https://raw.githubusercontent.com/ollama/ollama/main/app/ollama.iss)
 có thể dừng các tiến trình có tên `ollama.exe`, `ollama app.exe` hoặc
 `llama-server.exe`. SIG4A kiểm tra danh sách tiến trình ngay trước khi cho

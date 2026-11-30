@@ -1,6 +1,6 @@
 # Run only in an isolated scratch directory, not in a user installation.
 # Neither captures a microphone nor changes the extracted input package.
-param([Parameter(Mandatory)][string]$Published, [Parameter(Mandatory)][string]$Scratch,[switch]$Vietnamese)
+param([Parameter(Mandatory)][string]$Published, [Parameter(Mandatory)][string]$Scratch)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $source=[IO.Path]::GetFullPath($Published)
@@ -17,7 +17,6 @@ if (Test-Path -LiteralPath $pointer -PathType Leaf) {
     if (!(Test-Path -LiteralPath $payload -PathType Container)) { throw 'Pinned model payload missing.' }
 }
 elseif (!(Test-Path -LiteralPath $legacy -PathType Container)) { throw 'Provision verified EN assets in the test package first.' }
-if ($Vietnamese -and !(Test-Path -LiteralPath "$source/models/hymt")) { throw 'Provision verified VI assets first.' }
 # The referenced product project enforces its own full locked RID graph.
 # Don't narrow that graph with an implicit publish restore.
 $smokeProject = Join-Path $PSScriptRoot 'tests/inference/InferenceSmoke.csproj'
@@ -31,10 +30,7 @@ if ($slot) {
     Copy-Item -LiteralPath $payload -Destination "$dir/models/$slot" -Recurse
     Copy-Item -LiteralPath $pointer -Destination "$dir/models"
 } else { Copy-Item -LiteralPath $legacy -Destination "$dir/models" -Recurse }
-if ($Vietnamese) { Copy-Item -LiteralPath "$source/models/hymt" -Destination "$dir/models" -Recurse }
 powershell.exe -NoProfile -File "$PSScriptRoot/tests/New-SyntheticFixture.ps1" -Output "$dir/synthetic.wav"
 if ($LASTEXITCODE -ne 0) { throw 'Could not synthesize controlled fixture.' }
-$optional=@()
-if ($Vietnamese) { $optional += '--vi' }
-& "$dir/Sig4a.LiveTranslate.InferenceSmoke.exe" "$dir/synthetic.wav" @optional
+& "$dir/Sig4a.LiveTranslate.InferenceSmoke.exe" "$dir/synthetic.wav"
 if ($LASTEXITCODE -ne 0) { throw 'Isolated native Windows inference smoke failed.' }

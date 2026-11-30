@@ -306,6 +306,11 @@ impl App {
             "live_view" if !self.quick_mode => {
                 let Some(token) = Self::live_token(a.get(1)) else { return Ok(Value::Null); };
                 if a.first().and_then(Value::as_bool) == Some(true) {
+                    // Startup readiness may be finishing its read-only inventory on the
+                    // shared helper. Release that bounded worker before Live owns the page.
+                    if self.live.call("live_state", &Value::Null)["listing"].as_bool() == Some(true) {
+                        self.live.close();
+                    }
                     if self.live_page.as_deref() != Some(token) {
                         self.live.view_lost();
                     self.model_setup.view_lost();
@@ -399,6 +404,29 @@ impl App {
             "local_ai_settings" => c.local_ai_settings(),
             "local_ai_setup_status" if !self.quick_mode && a.is_empty() => setup::status(),
             "local_ai_setup_start" if !self.quick_mode && a.is_empty() => setup::start(),
+            "local_ai_setup_wake" if !self.quick_mode && a.is_empty() => setup::wake(),
+            "startup_readiness" if !self.quick_mode && a.len() == 1 && a[0].is_boolean() => {
+                let refresh_audio = a[0].as_bool() == Some(true);
+                let live = if refresh_audio { self.live.call("live_list", &Value::Null) } else { self.live.call("live_state", &Value::Null) };
+                let snapshot = self.core.state();
+                let cache_ready = snapshot["cache"]["profiles"].as_object().is_some_and(|p| !p.is_empty());
+                let settings = self.core.local_ai_settings();
+                let ai = json!({"local_ai_endpoint":settings["local_ai_endpoint"],"local_ai_backend":settings["local_ai_backend"],"local_ai_model":settings["local_ai_model"],"local_ai_managed":settings["local_ai_managed"]});
+                let root = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+                let gemma_model = if settings["local_ai_backend"].as_str() == Some("ollama")
+                    && settings["local_ai_endpoint"].as_str() == Some("http://127.0.0.1:11434")
+                    && settings["local_ai_model"].as_str() == Some("gemma4:e2b") {
+                    "configured; verified on Live Start"
+                } else { "not_configured" };
+                let english_model = root.as_ref().map_or("missing", |dir| {
+                    let models = dir.join("live-translate").join("models");
+                    if models.join("zipformer.current").exists() || models.join("zipformer").exists() { "installed_unverified" } else { "missing" }
+                });
+                let devices = live["devices"].as_array().map_or(0, Vec::len);
+                json!({"claude": {"state":if cache_ready {"cached"} else {"missing"}}, "local_ai": ai,
+                    "audio": {"phase": live["phase"], "listing": live["listing"], "device_count": devices, "code": live["code"]},
+                    "english_model":english_model, "gemma_model":gemma_model})
+            }
             "local_ai_setup_cancel" if !self.quick_mode && a.is_empty() => setup::cancel(),
             "test_notify" => c.flag(&c.paths.testflag),
             "refresh" => c.flag(&c.paths.flag),
@@ -664,7 +692,7 @@ fn main() {
     let qc_gate = quick_check::Gate::default();
     let qc_ipc_gate = qc_gate.clone();
     let qc_nav_gate = qc_gate.clone();
-    let mode_script = format!("window.__SIG4A_RUST_LIVE__=true;window.__QUICK_MODE__={};", if quick_mode { "true" } else { "false" });
+    let mode_script = format!("window.__SIG4A_RUST_LIVE__=true;window.__QUICK_MODE__={};window.__E2E_MODE__={};", if quick_mode { "true" } else { "false" }, if e2e.is_some() { "true" } else { "false" });
     let page = core.page(UI_HTML, quick_mode).into_bytes();
     let built = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_https_scheme(true)
@@ -959,7 +987,7 @@ fn main() {
                 }
                 // Native UI tests provide controlled JS bridge data. Never install a
                 // package or pull weights from a scripted E2E dashboard process.
-                if e2e.is_some() && matches!(m.as_str(), "local_ai_setup_start" | "local_ai_setup_cancel") {
+                if e2e.is_some() && matches!(m.as_str(), "local_ai_setup_start" | "local_ai_setup_wake" | "local_ai_setup_cancel") {
                     let _ = webview.evaluate_script(&bridge_result(id, Ok(json!({"accepted":false,"code":"test_disabled"}))));
                     return;
                 }
@@ -995,6 +1023,11 @@ fn main() {
                         } else if id != 0 {
                             let _ = webview.evaluate_script(&bridge_result(id, Err("OCR đang chạy".into())));
                         }
+                        return;
+                    }
+                    if m == "local_grammar" {
+                        let text = a.first().and_then(Value::as_str).unwrap_or("");
+                        if id != 0 { let _ = webview.evaluate_script(&format!("__cu_resolve({id},true,{})", api::local_grammar(text))); }
                         return;
                     }
                     if matches!(m.as_str(), "local_models" | "local_chat" | "local_ai_diagnostics") {

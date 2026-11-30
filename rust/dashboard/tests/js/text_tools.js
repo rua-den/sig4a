@@ -1,7 +1,7 @@
 const node = id => document.getElementById(id);
 const check = (ok, message) => { if (!ok) throw Error(message); };
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
-const requests=[],clipboard=[];let modelInventory=['hf.co/LiquidAI/LFM2.5-VL-450M-GGUF:Q8_0','lfm25-vl-q8'];
+const requests=[],clipboard=[];let modelInventory=['gemma4:e2b'];
 let persisted=null,savePatch,finishSave;
 const originalApi=window.pywebview.api, originalClipboard=Object.getOwnPropertyDescriptor(navigator,'clipboard');
 window.pywebview.api=new Proxy(originalApi,{
@@ -28,22 +28,22 @@ try{
  check(node('tool-grammar').classList.contains('on')&&node('grammar-in').getClientRects().length>0,'overview Grammar button did not open a usable panel');
  check(node('grammar-run').disabled&&node('grammar-copy').disabled,'empty grammar controls');
  input('grammar-in','She walk.');
- node('grammar-run').click();await sleep(0);
+ node('grammar-rewrite').click();await sleep(0);
  check(requests[0].arg.task==='grammar'&&requests[0].arg.text==='She walk.'&&phase('grammar')==='processing','grammar processing');
  requests[0].resolve({text:'She walks.'});await sleep(0);
  check(phase('grammar')==='ready'&&node('grammar-out').textContent==='She walks.'&&!node('grammar-copy').disabled,'grammar ready for edit/copy');
  input('grammar-out','  My edit\nsecond line  ');
- node('grammar-run').click();await sleep(0);
+ node('grammar-rewrite').click();await sleep(0);
  check(!node('grammar-copy').disabled&&phase('grammar')==='processing','edited output must stay copyable while running');
  node('grammar-copy').click();await sleep(0);
  check(clipboard[0]==='  My edit\nsecond line  ','clipboard did not preserve exact edit/whitespace');
  requests[1].resolve({code:'timeout'});await sleep(0);
- check(phase('grammar')==='error'&&node('grammar-run').textContent==='Thử lại'&&node('grammar-out').textContent==='  My edit\nsecond line  ','failure destroyed editable result');
- node('grammar-run').click();await sleep(0);
+ check(phase('grammar')==='error'&&node('grammar-rewrite').textContent==='Thử lại'&&node('grammar-out').textContent==='  My edit\nsecond line  ','failure destroyed editable result');
+ node('grammar-rewrite').click();await sleep(0);
  input('grammar-out','New user edit');
  requests[2].resolve({text:'Late correction'});await sleep(0);
  check(phase('grammar')==='edited'&&node('grammar-out').textContent==='New user edit','late inference overwrote an in-flight edit');
- node('grammar-run').click();await sleep(0);
+ node('grammar-rewrite').click();await sleep(0);
  input('grammar-in','A newer draft.');
  requests[3].resolve({code:'timeout'});await sleep(0);
  check(phase('grammar')==='stale'&&node('grammar-in').value==='A newer draft.'&&node('grammar-out').textContent==='New user edit','stale failure overwrote status, input or output');

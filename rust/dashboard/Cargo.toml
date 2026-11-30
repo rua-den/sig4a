@@ -12,6 +12,7 @@ path = "src/main.rs"
 cu-cleaner = { path = "../crates/cleaner" }
 cu-core = { path = "../crates/core" }
 httparse = "=1.10.1"
+harper-core = "=0.51.0"
 serde = "=1.0.229"
 serde_json = { version = "=1.0.140", features = ["preserve_order"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "platform-verifier", "json"] }

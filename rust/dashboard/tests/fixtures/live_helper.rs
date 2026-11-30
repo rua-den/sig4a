@@ -1,6 +1,7 @@
 //! Synthetic test child only. Never compiled by the package/build script; no audio capture.
 use std::io::{self, BufRead, Write};
 use std::fs::{self, OpenOptions};
+use std::time::Duration;
 
 fn marker(line: &str) {
     let mut out = OpenOptions::new().append(true).create(true).open("commands.fixture").unwrap();
@@ -37,6 +38,9 @@ fn main() {
             if s.contains(r#""translate":true"#) {
                 sequence(id, 3, "UNAUTHORISED FUTURE", r#""bad future""#);
                 sequence(id, 1, "<b>fixture English</b>", "null");
+                sequence(id, 2, "newer fixture English", "null");
+                std::thread::sleep(Duration::from_millis(100));
+                sequence(id, 1, "<b>fixture English</b>", r#""delayed fixture VI""#);
                 sequence(id, 1, "WRONG EN", r#""bad association""#);
                 sequence(id, 1, "<b>fixture English</b>", r#""fixture VI""#);
                 sequence(id, 1, "<b>fixture English</b>", "null");

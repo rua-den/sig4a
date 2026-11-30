@@ -12,7 +12,18 @@ sealed partial class Session(long id, string source, string? deviceId, bool tran
     OfflineTranslation? translator;
     Task? translationWork;
     long latestSequence;
+    long translatedSequence;
     internal long LatestSequence => Interlocked.Read(ref latestSequence);
+    internal bool AcceptTranslation(long seq)
+    {
+        while (true)
+        {
+            long prior = Interlocked.Read(ref translatedSequence);
+            if (seq <= prior) return false;
+            if (Interlocked.CompareExchange(ref translatedSequence, seq, prior) != prior) continue;
+            return true;
+        }
+    }
     internal Task Work { get; set; } = Task.CompletedTask;
     readonly CancellationTokenSource cancel = new();
     internal bool Cancelled => cancel.IsCancellationRequested;
@@ -184,7 +195,8 @@ sealed partial class Session(long id, string source, string? deviceId, bool tran
                 if (Cancelled || !model.IsEndpoint(stream)) return;
                 var sentence = model.GetResult(stream).Text;
                 model.Reset(stream);
-                sentence = Program.TextCap(sentence.Trim(), 2048);
+                // Use the exact displayed English text as the translation identity, even after truncation.
+                sentence = Program.TextCap(Protocol.NormalizeAsr(sentence), 2048).Trim();
                 if (sentence.Length == 0) return;
                 var seq = Interlocked.Increment(ref latestSequence);
                 Program.Caption(this, sentence, seq);

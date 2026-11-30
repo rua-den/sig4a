@@ -113,7 +113,7 @@ static class Program
         if (text.Length == 0) return;
         lock (Gate)
         {
-            if (closing || Active != source || source.Cancelled || source.LatestSequence != seq) return;
+            if (closing || Active != source || source.Cancelled || !source.AcceptTranslation(seq)) return;
             // Size accounting must include both captions. Keep the EN text stable
             // across correlated revisions even if Unicode escaping expands the response.
             while (text.Length > 0)
@@ -177,7 +177,8 @@ static class Program
 
     internal static void CheckSample(CheckSession source, string candidate)
     {
-        string en = TextCap(candidate.Trim(), 512);
+        string en = Protocol.NormalizeAsr(candidate);
+        en = TextCap(en, 512);
         lock (Gate)
         {
             if (!closing && Checking == source && source.CanReport && en.Length > 0)

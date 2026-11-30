@@ -3,209 +3,196 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using System.Threading.Channels;
+using Sig4a.LiveTranslation;
 
+// Fixed local Ollama backend. Renderer input can never change endpoint/model.
 sealed class OfflineTranslation(Action<long, string, string> translated, Action unavailable, CancellationToken sessionToken)
 {
-    const string Engine = "sig4a-hymt";
-    const string Model = "HY-MT1.5-1.8B-Q4_K_M.gguf";
-    const int TcpStateEstablished = 5;
-    const int TcpOwnerPidAll = 5;
-    const int AddressFamilyInet = 2;
-    const int EntrySize = 24;
-    readonly Channel<(long Seq, string En)> queue = Channel.CreateBounded<(long, string)>(
-        new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+    internal const string Endpoint = "http://127.0.0.1:11434";
+    internal const string Model = "gemma4:e2b:local";
+    const int TcpStateEstablished = 5, TcpOwnerPidAll = 5, AddressFamilyInet = 2, EntrySize = 24;
+    readonly CaptionTranslationQueue queue = new();
     internal bool Released { get; private set; } = true;
     internal event Action? InferenceDispatched;
-
-    internal void Enqueue(long seq, string en) => queue.Writer.TryWrite((seq, en));
-
-    static async Task<string> VerifyAssets(CancellationToken ct)
-    {
-        string path = Path.Combine(AppContext.BaseDirectory, "models", "hymt");
-        string runtime = Path.Combine(path, "runtime");
-        foreach (string dir in new[] { Path.GetDirectoryName(path)!, path, runtime })
-            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) throw new IOException();
-        var acceptance = new FileInfo(Path.Combine(path, "publisher-terms.accepted"));
-        if (!acceptance.Exists || acceptance.Length != 64 ||
-            (acceptance.Attributes & FileAttributes.ReparsePoint) != 0 ||
-            await File.ReadAllTextAsync(acceptance.FullName, ct) != "d7d9db858500ac9073f4b5decef8e208454357226f535f65079ce4376047569f")
-            throw new IOException();
-        using var pins = typeof(OfflineTranslation).Assembly.GetManifestResourceStream("Sig4a.TranslationAssets")
-            ?? throw new IOException();
-        using var json = await JsonDocument.ParseAsync(pins, cancellationToken: ct);
-        var hashes = json.RootElement.GetProperty("files").EnumerateObject().ToDictionary(
-            member => member.Name, member => member.Value.GetString()!, StringComparer.OrdinalIgnoreCase);
-        var files = Directory.GetFiles(runtime);
-        if (files.Length != hashes.Count || Directory.EnumerateDirectories(runtime).Any()) throw new IOException();
-        foreach (var file in files)
-        {
-            if (!hashes.TryGetValue(Path.GetFileName(file), out var sha)) throw new IOException();
-            await Verify(file, sha, 32_000_000, ct);
-        }
-        await Verify(Path.Combine(path, Model), json.RootElement.GetProperty("model_sha256").GetString()!,
-            1_133_080_512, ct);
-        return path;
-    }
-
-    static async Task Verify(string path, string expected, long limit, CancellationToken ct)
-    {
-        var file = new FileInfo(path);
-        if (!file.Exists || file.Length < 100 || file.Length > limit ||
-            (file.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException();
-        using var data = file.OpenRead();
-        var sha = await SHA256.HashDataAsync(data, ct);
-        if (!Convert.ToHexString(sha).Equals(expected, StringComparison.OrdinalIgnoreCase)) throw new IOException();
-    }
+    internal void Enqueue(long seq, string en) => queue.Enqueue(seq, en);
 
     internal async Task Run()
     {
-        Process? process = null;
-        Task? consumeOut = null, consumeErr = null;
+        int? pinnedPid = null;
+        DateTime? pinnedStart = null;
         try
         {
-            var path = await VerifyAssets(sessionToken);
-            int port;
-            using (var reserve = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            using var transport = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.Zero, ConnectTimeout = TimeSpan.FromSeconds(1), ConnectCallback = (ctx, ct) =>
             {
-                reserve.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-                port = ((IPEndPoint)reserve.LocalEndPoint!).Port;
+                if (ctx.DnsEndPoint.Host != "127.0.0.1" || ctx.DnsEndPoint.Port != 11434) throw new IOException();
+                return OwnedOllamaSocket(11434, ct, (pid, start) => {
+                    if (pinnedPid is null) { pinnedPid = pid; pinnedStart = start; return true; }
+                    return pinnedPid == pid && pinnedStart == start;
+                });
+            }};
+            using var client = new HttpClient(transport) { BaseAddress = new Uri(Endpoint), Timeout = Timeout.InfiniteTimeSpan };
+            using (var preflight = CancellationTokenSource.CreateLinkedTokenSource(sessionToken))
+            {
+                preflight.CancelAfter(TimeSpan.FromSeconds(3));
+                using var version = await client.GetAsync("/api/version", HttpCompletionOption.ResponseHeadersRead, preflight.Token);
+                version.EnsureSuccessStatusCode();
+                if (version.Content.Headers.ContentLength is > 16_384) throw new IOException();
+                using var versionDoc = JsonDocument.Parse(await ReadBounded(version.Content, 16_384, preflight.Token));
+                if (!Version.TryParse(versionDoc.RootElement.GetProperty("version").GetString(), out var daemonVersion) || daemonVersion < new Version(0, 40, 13)) throw new IOException("Ollama version lacks local model routing");
+                using var response = await client.GetAsync("/api/tags", HttpCompletionOption.ResponseHeadersRead, preflight.Token);
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is > 262_144) throw new IOException();
+                using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, preflight.Token), new JsonDocumentOptions { MaxDepth = 8 });
+                if (!HasExactLocalModel(doc.RootElement)) throw new IOException("gemma4:e2b is not installed locally");
             }
-            var cfg = new ProcessStartInfo(Path.Combine(path, "runtime", "llama-server.exe"))
-            {
-                WorkingDirectory = Path.Combine(path, "runtime"),
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-                RedirectStandardInput = true, CreateNoWindow = true
-            };
-            foreach (string key in cfg.Environment.Keys.ToArray().Where(k =>
-                         k.StartsWith("LLAMA_", StringComparison.OrdinalIgnoreCase) ||
-                         k.StartsWith("GGML_", StringComparison.OrdinalIgnoreCase) ||
-                         k.EndsWith("_PROXY", StringComparison.OrdinalIgnoreCase))) cfg.Environment.Remove(key);
-            // The pinned server reads LLAMA_API_KEY in b12776. Never put the
-            // ephemeral credential in argv, stdout, config files or user settings.
-            string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            cfg.Environment["LLAMA_API_KEY"] = secret;
-            cfg.Environment["PATH"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32");
-            foreach (var arg in new[] { "--host", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                         "--alias", Engine, "-ngl", "0", "-t", "4", "-c", "2048", "-np", "1", "--no-webui", "--no-ui-mcp-proxy",
-                         "--offline", "--no-slots", "--no-cache-prompt", "--cache-ram", "0",
-                         "--no-context-shift", "--log-disable", "--timeout", "6",
-                         "-m", Path.Combine(path, Model) })
-                cfg.ArgumentList.Add(arg);
-            sessionToken.ThrowIfCancellationRequested();
-            process = Process.Start(cfg) ?? throw new IOException();
-            Released = false;
-            process.StandardInput.Close();
-            consumeOut = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            consumeErr = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
-
-            using var transport = new SocketsHttpHandler
-            {
-                UseProxy = false, AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.Zero,
-                ConnectTimeout = TimeSpan.FromSeconds(1),
-                ConnectCallback = (ctx, ct) =>
-                {
-                    if (ctx.DnsEndPoint.Host != "127.0.0.1" || ctx.DnsEndPoint.Port != port)
-                        throw new IOException();
-                    return OwnedSocket(process, port, ct);
-                }
-            };
-            using var client = new HttpClient(transport) { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = Timeout.InfiniteTimeSpan };
-            using (var ready = CancellationTokenSource.CreateLinkedTokenSource(sessionToken))
-            {
-                ready.CancelAfter(TimeSpan.FromSeconds(45));
-                while (true)
-                {
-                    ready.Token.ThrowIfCancellationRequested();
-                    if (process.HasExited) throw new IOException();
-                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ready.Token);
-                    attempt.CancelAfter(TimeSpan.FromSeconds(2));
-                    try
-                    {
-                        using var result = await client.GetAsync("/health", HttpCompletionOption.ResponseHeadersRead, attempt.Token);
-                        if (result.IsSuccessStatusCode) break;
-                    }
-                    catch (HttpRequestException) { }
-                    catch (OperationCanceledException) when (!ready.IsCancellationRequested) { }
-                    await Task.Delay(300, ready.Token);
-                }
-            }
-
-            using (var check = CancellationTokenSource.CreateLinkedTokenSource(sessionToken))
-            {
-                check.CancelAfter(TimeSpan.FromSeconds(3));
-                // Test the actual child, without including any microphone text.
-                // Admit content only if an unauthenticated inference request is denied.
-                using var denied = await client.PostAsync("/v1/chat/completions",
-                    JsonContent(new { messages = Array.Empty<object>() }), check.Token);
-                if (denied.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
-                    throw new IOException();
-                client.DefaultRequestHeaders.Authorization = new("Bearer", secret);
-                foreach (var route in new[] { "/slots", "/metrics" })
-                {
-                    using var probe = await client.GetAsync(route, HttpCompletionOption.ResponseHeadersRead, check.Token);
-                    if (probe.IsSuccessStatusCode) throw new IOException();
-                }
-            }
-
             await foreach (var job in queue.Reader.ReadAllAsync(sessionToken))
             {
+                var promptData = await queue.PromptData(job, sessionToken).ConfigureAwait(false);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
-                deadline.CancelAfter(TimeSpan.FromSeconds(5));
-                using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
+                deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
                 {
-                    Content = JsonContent(new
-                    {
-                        model = Engine, messages = new[] { new { role = "user", content =
-                            "Translate the following segment into Vietnamese, without additional explanation.\n\n" + job.En } },
-                        stream = false, max_tokens = 120, top_k = 20, top_p = .6, temperature = .7,
-                        repeat_penalty = 1.05, seed = 7301, cache_prompt = false
-                    })
+                    Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { model = Model, stream = false, think = false, options = new { temperature = 0, num_predict = 96 }, messages = new object[] { new { role = "system", content = CaptionTranslationQueue.SystemPrompt }, new { role = "user", content = promptData } } }))
                 };
-                var pending = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                request.Content.Headers.ContentType = new("application/json");
                 InferenceDispatched?.Invoke();
-                using var result = await pending;
-                result.EnsureSuccessStatusCode();
-                using var body = await result.Content.ReadAsStreamAsync(deadline.Token);
-                var bytes = new byte[32_769];
-                int got = await body.ReadAtLeastAsync(bytes, bytes.Length, false, deadline.Token);
-                if (got == bytes.Length) throw new IOException();
-                using var json = JsonDocument.Parse(bytes.AsMemory(0, got), new() { MaxDepth = 12 });
-                var choice = json.RootElement.GetProperty("choices")[0];
-                if (choice.GetProperty("finish_reason").GetString() != "stop") continue;
-                if (!sessionToken.IsCancellationRequested && choice.GetProperty("message").GetProperty("content").GetString() is { } vi && vi.Trim().Length != 0)
-                    translated(job.Seq, job.En, vi);
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is > 262_144) throw new IOException();
+                using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, deadline.Token), new JsonDocumentOptions { MaxDepth = 12 });
+                var root = doc.RootElement;
+                if (root.GetProperty("model").GetString() != Model || !root.GetProperty("done").GetBoolean() || root.GetProperty("done_reason").GetString() != "stop") throw new IOException("unverified local response");
+                if (root.GetProperty("message").GetProperty("content").GetString() is { } vi && vi.Trim().Length > 0)
+                    translated(job.Seq, job.En, Program.TextCap(StripCaptionTags(vi), 2048));
             }
         }
         catch (OperationCanceledException) when (sessionToken.IsCancellationRequested) { }
         catch (Exception) { unavailable(); }
-        finally
+    }
+
+    static bool HasExactLocalModel(JsonElement root)
+    {
+        if (!root.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array) return false;
+        foreach (var model in models.EnumerateArray())
         {
-            if (process is not null)
-            {
-                try
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    using var reaper = new CancellationTokenSource(1200);
-                    await process.WaitForExitAsync(reaper.Token);
-                    Released = true;
-                    if (consumeOut is not null && consumeErr is not null)
-                        await Task.WhenAny(Task.WhenAll(consumeOut, consumeErr), Task.Delay(100));
-                }
-                catch (Exception) { Released = false; }
-                finally { process.Dispose(); }
-            }
+            var name = model.TryGetProperty("name", out var n) ? n.GetString() : null;
+            var id = model.TryGetProperty("model", out var m) ? m.GetString() : null;
+            if ((name == "gemma4:e2b" || name == Model) && (id == "gemma4:e2b" || id == Model) && !model.TryGetProperty("remote_host", out _) && !model.TryGetProperty("remote_model", out _)) return true;
+        }
+        return false;
+    }
+
+    static string StripCaptionTags(string text)
+    {
+        text = text.Trim();
+        if (text.StartsWith("<caption>", StringComparison.OrdinalIgnoreCase) && text.EndsWith("</caption>", StringComparison.OrdinalIgnoreCase))
+            text = text[9..^10].Trim();
+        return text;
+    }
+
+    static async Task<byte[]> ReadBounded(HttpContent content, int max, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var output = new MemoryStream();
+        var buffer = new byte[8192];
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(), ct);
+            if (read == 0) return output.ToArray();
+            if (output.Length + read > max) throw new IOException("response too large");
+            output.Write(buffer, 0, read);
         }
     }
 
-    static ByteArrayContent JsonContent<T>(T value)
+    static async ValueTask<Stream> OwnedOllamaSocket(int port, CancellationToken ct, Func<int, DateTime, bool>? pin = null)
     {
-        var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value, Protocol.Serialization));
-        content.Headers.ContentType = new("application/json");
-        return content;
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, port), ct);
+            var localPort = ((IPEndPoint)socket.LocalEndPoint!).Port;
+            int pid = FindConnectedOwner(port, localPort);
+            if (pid <= 0) throw new IOException();
+            using var process = Process.GetProcessById(pid);
+            if (process.HasExited || !string.Equals(process.ProcessName, "ollama", StringComparison.OrdinalIgnoreCase)) throw new IOException();
+            string? path = null;
+            try { path = process.MainModule?.FileName; } catch { }
+            if (path is null || !string.Equals(Path.GetFileName(path), "ollama.exe", StringComparison.OrdinalIgnoreCase) || !TrustedOllama(path)) throw new IOException();
+            if (pin is not null && !pin(pid, process.StartTime.ToUniversalTime())) throw new IOException("Ollama listener changed");
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch { socket.Dispose(); throw; }
     }
+
+    static bool TrustedOllama(string path)
+    {
+        try
+        {
+            if (!VerifyWinTrust(path)) return false;
+            using var certificate = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
+            return certificate.GetNameInfo(X509NameType.SimpleName, false) == "Ollama Inc.";
+        }
+        catch { return false; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WinTrustFileInfo { internal uint cbStruct; internal IntPtr filePath; internal IntPtr file; internal IntPtr file2; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct WinTrustData
+    {
+        internal uint cbStruct; internal IntPtr policy; internal IntPtr sip; internal uint uiChoice;
+        internal uint revocation; internal uint unionChoice; internal IntPtr file; internal uint stateAction;
+        internal IntPtr state; internal IntPtr url; internal uint providerFlags; internal uint uiContext; internal IntPtr signatureSettings;
+    }
+    [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, IntPtr data);
+    const uint WtdUiNone = 2, WtdChoiceFile = 1, WtdStateVerify = 1, WtdStateClose = 2, WtdCacheOnly = 0x1000;
+    static bool VerifyWinTrust(string path)
+    {
+        IntPtr wide = Marshal.StringToCoTaskMemUni(path), file = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>()), data = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustData>());
+        try
+        {
+            Marshal.StructureToPtr(new WinTrustFileInfo { cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(), filePath = wide }, file, false);
+            var trust = new WinTrustData { cbStruct = (uint)Marshal.SizeOf<WinTrustData>(), uiChoice = WtdUiNone, revocation = 0, unionChoice = WtdChoiceFile, file = file, stateAction = WtdStateVerify, providerFlags = WtdCacheOnly };
+            Marshal.StructureToPtr(trust, data, false);
+            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            bool verified = WinVerifyTrust(IntPtr.Zero, ref action, data) == 0;
+            trust = Marshal.PtrToStructure<WinTrustData>(data);
+            if (trust.state != IntPtr.Zero)
+            {
+                trust.stateAction = WtdStateClose;
+                Marshal.StructureToPtr(trust, data, false);
+                _ = WinVerifyTrust(IntPtr.Zero, ref action, data);
+            }
+            return verified;
+        }
+        finally { Marshal.FreeHGlobal(data); Marshal.FreeHGlobal(file); Marshal.FreeCoTaskMem(wide); }
+    }
+
+    static int FindConnectedOwner(int port, int localPort)
+    {
+        const int limit = 8 * 1024 * 1024;
+        int size = 0;
+        if (GetExtendedTcpTable(IntPtr.Zero, ref size, false, AddressFamilyInet, TcpOwnerPidAll, 0) != 122 || size is < 4 or > limit) return 0;
+        var memory = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (GetExtendedTcpTable(memory, ref size, false, AddressFamilyInet, TcpOwnerPidAll, 0) != 0) return 0;
+            int count = Marshal.ReadInt32(memory);
+            for (int i = 0; i < count; i++)
+            {
+                var row = memory + 4 + i * EntrySize;
+                if (Marshal.ReadInt32(row) == TcpStateEstablished && Marshal.ReadInt32(row, 4) == 0x0100007F && Marshal.ReadInt32(row, 12) == 0x0100007F && BinaryPrimitives.ReverseEndianness(unchecked((ushort)Marshal.ReadInt32(row, 8))) == port && BinaryPrimitives.ReverseEndianness(unchecked((ushort)Marshal.ReadInt32(row, 16))) == localPort) return Marshal.ReadInt32(row, 20);
+            }
+            return 0;
+        }
+        finally { Marshal.FreeHGlobal(memory); }
+    }
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    static extern uint GetExtendedTcpTable(IntPtr table, ref int size, [MarshalAs(UnmanagedType.Bool)] bool order, int family, int tableClass, uint reserved);
 
     internal static async ValueTask<Stream> OwnedSocket(Process process, int port, CancellationToken ct)
     {
@@ -214,44 +201,9 @@ sealed class OfflineTranslation(Action<long, string, string> translated, Action 
         {
             await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, port), ct);
             var localPort = ((IPEndPoint)socket.LocalEndPoint!).Port;
-            // Verify the already-connected peer on *this socket*, not merely a listener
-            // snapshot taken before connecting. No HTTP/text is written if proof fails.
-            if (process.HasExited || !OwnsConnectedPeer(process.Id, port, localPort) || process.HasExited)
-                throw new IOException();
+            if (process.HasExited || FindConnectedOwner(port, localPort) != process.Id) throw new IOException();
             return new NetworkStream(socket, ownsSocket: true);
         }
         catch { socket.Dispose(); throw; }
-    }
-
-    [DllImport("iphlpapi.dll", ExactSpelling = true)]
-    static extern uint GetExtendedTcpTable(IntPtr table, ref int size,
-        [MarshalAs(UnmanagedType.Bool)] bool order, int family, int tableClass, uint reserved);
-
-    static bool OwnsConnectedPeer(int pid, int port, int localPort)
-    {
-        const int limit = 8 * 1024 * 1024;
-        int size = 0;
-        if (GetExtendedTcpTable(IntPtr.Zero, ref size, false, AddressFamilyInet, TcpOwnerPidAll, 0) != 122 ||
-            size is < 4 or > limit) return false;
-        var memory = Marshal.AllocHGlobal(size);
-        try
-        {
-            if (GetExtendedTcpTable(memory, ref size, false, AddressFamilyInet, TcpOwnerPidAll, 0) != 0)
-                return false;
-            int count = Marshal.ReadInt32(memory);
-            if (count < 0 || count > (size - 4) / EntrySize) return false;
-            for (int i = 0; i < count; i++)
-            {
-                var row = memory + 4 + i * EntrySize;
-                if (Marshal.ReadInt32(row) == TcpStateEstablished &&
-                    Marshal.ReadInt32(row, 4) == 0x0100007F &&
-                    Marshal.ReadInt32(row, 12) == 0x0100007F &&
-                    BinaryPrimitives.ReverseEndianness(unchecked((ushort)Marshal.ReadInt32(row, 8))) == port &&
-                    BinaryPrimitives.ReverseEndianness(unchecked((ushort)Marshal.ReadInt32(row, 16))) == localPort &&
-                    Marshal.ReadInt32(row, 20) == pid) return true;
-            }
-            return false;
-        }
-        finally { Marshal.FreeHGlobal(memory); }
     }
 }

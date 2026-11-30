@@ -1,3 +1,4 @@
+using Sig4a.LiveTranslation;
 using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
@@ -19,6 +20,14 @@ static void Invalid(Func<Protocol.Command> f)
     try { _ = f(); throw new Exception("Expected protocol rejection."); }
     catch (Exception ex) when (ex is FormatException or JsonException) { }
 }
+
+Check(Protocol.NormalizeAsr("THIS IS A TEST") == "This is a test");
+Check(Protocol.NormalizeAsr("NASA AND I USE OCR") == "NASA and I use OCR");
+Check(Protocol.NormalizeAsr("Mixed Case ASR") == "Mixed Case ASR");
+Check(Protocol.NormalizeAsr("YES! I, TOO. I'M HERE") == "Yes! I, too. I'm here");
+Check(Protocol.NormalizeAsr("\"NASA IS READY\"") == "\"NASA is ready\"");
+Check(Protocol.NormalizeAsr("I’M READY") == "I’m ready");
+Check(Protocol.NormalizeAsr("(I) AM READY") == "(I) am ready");
 
 Check(Read("""{"v":1,"type":"list"}""").Type == "list");
 Check(Read("""{"v":1,"type":"quit"}""").Type == "quit");
@@ -99,3 +108,5 @@ try
 }
 finally { if (!guardChild.HasExited) guardChild.Kill(entireProcessTree: true); }
 Console.WriteLine("Stuck sampler subprocess used the production retirement decision: exited without ACK; no capture opened.");
+
+await CaptionContextSmoke.Run();
