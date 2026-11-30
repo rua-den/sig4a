@@ -1,0 +1,41 @@
+{
+  "title": "Microsoft VibeVoice for Sig4a Live Translate",
+  "status": "blocked",
+  "baseline": "6423a7350d217946df631c18d3e5703778d6e13c",
+  "scope": "Switchable local English recognizer for Windows mic or playback. Keep the EN/VI UI and local Gemma translation. Keep Sherpa as the lightweight option; do not silently switch providers, upload audio, or retain recordings.",
+  "phases": [
+    {
+      "id": "vibe-1",
+      "status": "tested_not_passed",
+      "goal": "Run Microsoft's CPU BitNet candidate offline against the exact Azure/Asher fixture used for the shipped Sherpa recognizer.",
+      "acceptance": [
+        "Pin VibeASR.cpp and both GGUF files.",
+        "Measure warm ASR time and compare Azure, Azure DevOps, Asher, unrelated speech and silence without counting a partial phrase as correct.",
+        "Record the limitations of synthetic speech and prerecorded input."
+      ],
+      "result": "Real Microsoft BitNet inference ran on Linux. With phrase context it recognized Azure DevOps in 3/4 synthetic voices, but recognized 0/4 genuine Asher controls and emitted text on silence. Windows and the 7B streaming checkpoint were not tested."
+    },
+    {
+      "id": "vibe-2",
+      "status": "pending",
+      "goal": "Implement a selectable local VibeVoice recognizer if the first gate shows a meaningful improvement.",
+      "acceptance": [
+        "Compare true VibeVoice streaming to the smaller CPU candidate; do not describe independent chunks as native streaming.",
+        "Transfer bounded audio in memory to a trusted process with an owned lifecycle. No temp recording, cloud transport, process search PATH, or implicit fallback.",
+        "Validate Backpressure, Stop/restart, stale result rejection, readiness, and clear failure messages while leaving Sherpa and Gemma behavior intact."
+      ],
+      "blocker": "CPU candidate did not clear the replacement gate. Need a compatible NVIDIA environment to compare the actual 7B streaming option or evidence that a local CPU candidate can meet the quality and silence gates."
+    },
+    {
+      "id": "vibe-3",
+      "status": "pending",
+      "goal": "Validate on Windows and independently review before changing the default or merging.",
+      "acceptance": [
+        "Run Windows package tests and confirm real mic and playback separately.",
+        "Use warmed, wall-clock-paced audio and compare final EN and VI latency and accuracy; record CPU, peak RAM and model size. Cover accents, technical names, ordinary names, silence, negation and numbers.",
+        "No audio leaves the machine and Stop closes both capture and recognizer. Require independent review and passing tests before marking PASS."
+      ]
+    }
+  ],
+  "evidence": "docs/live-vibevoice-evaluation.md"
+}
