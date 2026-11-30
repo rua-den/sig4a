@@ -8,7 +8,7 @@ using System.Text.Json;
 using Sig4a.LiveTranslation;
 
 // Fixed local Ollama backend. Renderer input can never change endpoint/model.
-sealed class OfflineTranslation(Action<long, string, string> translated, Action unavailable, CancellationToken sessionToken)
+sealed class OfflineTranslation(Action<long, string, string> translated, Action<long, string> skipped, Action unavailable, CancellationToken sessionToken)
 {
     internal const string Endpoint = "http://127.0.0.1:11434";
     internal const string Model = "gemma4:e2b:local";
@@ -47,29 +47,47 @@ sealed class OfflineTranslation(Action<long, string, string> translated, Action 
                 using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, preflight.Token), new JsonDocumentOptions { MaxDepth = 8 });
                 if (!HasExactLocalModel(doc.RootElement)) throw new IOException("gemma4:e2b is not installed locally");
             }
-            await foreach (var job in queue.Reader.ReadAllAsync(sessionToken))
-            {
-                var promptData = await queue.PromptData(job, sessionToken).ConfigureAwait(false);
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
-                deadline.CancelAfter(TimeSpan.FromSeconds(20));
-                using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
-                {
-                    Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { model = Model, stream = false, think = false, options = new { temperature = 0, num_predict = 96 }, messages = new object[] { new { role = "system", content = CaptionTranslationQueue.SystemPrompt }, new { role = "user", content = promptData } } }))
-                };
-                request.Content.Headers.ContentType = new("application/json");
-                InferenceDispatched?.Invoke();
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength is > 262_144) throw new IOException();
-                using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, deadline.Token), new JsonDocumentOptions { MaxDepth = 12 });
-                var root = doc.RootElement;
-                if (root.GetProperty("model").GetString() != Model || !root.GetProperty("done").GetBoolean() || root.GetProperty("done_reason").GetString() != "stop") throw new IOException("unverified local response");
-                if (root.GetProperty("message").GetProperty("content").GetString() is { } vi && vi.Trim().Length > 0)
-                    translated(job.Seq, job.En, Program.TextCap(StripCaptionTags(vi), 2048));
-            }
+            await RunQueue(client).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (sessionToken.IsCancellationRequested) { }
         catch (Exception) { unavailable(); }
+    }
+
+    // Called by Run only after the trusted local transport and model preflight.
+    internal async Task RunQueue(HttpClient client)
+    {
+        await foreach (var job in queue.Reader.ReadAllAsync(sessionToken))
+        {
+            var promptData = await queue.PromptData(job, sessionToken).ConfigureAwait(false);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
+            {
+                Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { model = Model, stream = false, think = false, options = new { temperature = 0, num_predict = 96 }, messages = new object[] { new { role = "system", content = CaptionTranslationQueue.SystemPrompt }, new { role = "user", content = promptData } } }))
+            };
+            request.Content.Headers.ContentType = new("application/json");
+            InferenceDispatched?.Invoke();
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength is > 262_144) throw new IOException();
+            using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, deadline.Token), new JsonDocumentOptions { MaxDepth = 12 });
+            var root = doc.RootElement;
+            if (root.GetProperty("model").GetString() != Model || !root.GetProperty("done").GetBoolean())
+                throw new IOException("unverified local response");
+            var reason = root.GetProperty("done_reason").GetString();
+            var vi = root.GetProperty("message").GetProperty("content").GetString()
+                ?? throw new IOException("missing local response content");
+            sessionToken.ThrowIfCancellationRequested();
+            if (reason == "length")
+            {
+                // A verified cut-off is a failure of this caption, not of the daemon.
+                skipped(job.Seq, job.En);
+                continue;
+            }
+            if (reason != "stop") throw new IOException("unverified local response");
+            if (vi.Trim().Length > 0)
+                translated(job.Seq, job.En, StripCaptionTags(vi));
+        }
     }
 
     static bool HasExactLocalModel(JsonElement root)

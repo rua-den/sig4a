@@ -44,6 +44,10 @@ fn main() {
                 sequence(id, 1, "WRONG EN", r#""bad association""#);
                 sequence(id, 1, "<b>fixture English</b>", r#""fixture VI""#);
                 sequence(id, 1, "<b>fixture English</b>", "null");
+                std::thread::sleep(Duration::from_millis(700));
+                send(format!(r#"{{"v":1,"type":"caption_skip","session":{id},"seq":2,"en":"newer fixture English"}}"#));
+                sequence(id, 3, "following English", "null");
+                sequence(id, 3, "following English", r#""following VI""#);
             } else {
                 caption(id, "<b>fixture English</b>");
             }

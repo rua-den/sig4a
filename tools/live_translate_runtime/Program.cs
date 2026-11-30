@@ -129,6 +129,15 @@ static class Program
         }
     }
 
+    internal static void TranslationSkipped(Session source, long seq, string en)
+    {
+        lock (Gate)
+        {
+            if (closing || Active != source || source.Cancelled || !source.AcceptTranslation(seq)) return;
+            Send(new { v = 1, type = "caption_skip", session = source.Id, en, seq });
+        }
+    }
+
     internal static void TranslatorUnavailable(Session source)
     {
         lock (Gate)

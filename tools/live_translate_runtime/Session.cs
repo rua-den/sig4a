@@ -155,6 +155,7 @@ sealed partial class Session(long id, string source, string? deviceId, bool tran
             {
                 translator = new OfflineTranslation(
                     (seq, en, vi) => Program.Translated(this, seq, en, vi),
+                    (seq, en) => Program.TranslationSkipped(this, seq, en),
                     () => Program.TranslatorUnavailable(this), cancel.Token);
                 translationWork = Task.Run(translator.Run);
             }

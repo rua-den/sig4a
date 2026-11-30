@@ -44,6 +44,7 @@ enum Message {
     Devices(Vec<Device>),
     Status(u64, bool),
     Caption(u64, String, Option<String>, Option<u64>),
+    CaptionSkip(u64, String, u64),
     Error(u64, &'static str),
     CheckStarted(u64),
     CheckStopped(u64, bool),
@@ -100,6 +101,9 @@ fn parse(bytes: &[u8]) -> Option<Message> {
             let seq = if let Some(seq) = v.get("seq") { Some(session(seq, false)?) } else { None };
             Some(Message::Caption(n, en, vi, seq))
         }
+        "caption_skip" if keys(&v, &["v","type","session","en","seq"], &[]) =>
+            Some(Message::CaptionSkip(session(&v["session"], false)?,
+                bounded(&v["en"], 2048)?.into(), session(&v["seq"], false)?)),
         "check_status" => match v["state"].as_str()? {
             "started" if keys(&v, &["v","type","session","state"], &[]) =>
                 Some(Message::CheckStarted(session(&v["session"], false)?)),
@@ -396,6 +400,7 @@ struct TranscriptLine {
     seq: u64,
     en: String,
     vi: Option<String>,
+    vi_skipped: bool,
 }
 #[derive(Default)]
 struct AudioCheck {
@@ -700,7 +705,7 @@ impl Live {
                     (Some(seq), Some(vi)) => {
                         if self.translate && self.caption.seq.is_some_and(|current| seq <= current)
                             && self.translation.seq.is_none_or(|old| seq > old) {
-                            if let Some(line) = self.transcript.iter_mut().find(|line| line.seq == seq && line.en == en) {
+                            if let Some(line) = self.transcript.iter_mut().find(|line| line.seq == seq && line.en == en && !line.vi_skipped) {
                                 line.vi = Some(vi.clone());
                                 self.transcript_version += 1;
                                 self.translation = Caption {en,vi:Some(vi),seq:Some(seq)};
@@ -711,7 +716,7 @@ impl Live {
                     (Some(seq), None) => {
                         if self.caption.seq.is_none_or(|old| seq > old) {
                             self.caption = Caption {en,vi:None,seq:Some(seq)};
-                            self.transcript.push_back(TranscriptLine {seq,en:self.caption.en.clone(),vi:None});
+                            self.transcript.push_back(TranscriptLine {seq,en:self.caption.en.clone(),vi:None,vi_skipped:false});
                             if self.transcript.len() > TRANSCRIPT_MAX { self.transcript.pop_front(); }
                             self.transcript_version += 1;
                         }
@@ -720,6 +725,14 @@ impl Live {
                     // is never accepted or retroactively attached.
                     (None, _) if self.caption.seq.is_none() => self.caption = Caption {en,vi:None,seq:None},
                     _ => {}
+                }
+            }
+            Message::CaptionSkip(n, en, seq)
+                if n == self.generation && self.phase == Phase::Listening && !self.checking && self.translate => {
+                if let Some(line) = self.transcript.iter_mut()
+                    .find(|line| line.seq == seq && line.en == en && line.vi.is_none() && !line.vi_skipped) {
+                    line.vi_skipped = true;
+                    self.transcript_version += 1;
                 }
             }
             Message::Error(n, code) if n == 0 && self.listing.take().is_some() => self.code = Some(code),
@@ -732,7 +745,7 @@ impl Live {
                     return Err(code);
                 }
             }
-            Message::Status(..) | Message::Caption(..) | Message::Error(..) |
+            Message::Status(..) | Message::Caption(..) | Message::CaptionSkip(..) | Message::Error(..) |
             Message::CheckStarted(..) | Message::CheckStopped(..) | Message::CheckMeter(..) |
             Message::CheckSample(..) | Message::CheckModel(..) => {}
         }
@@ -775,8 +788,11 @@ impl Live {
             "en":self.caption.en,"vi":self.translation.vi,"vi_en":self.translation.en,"vi_seq":self.translation.seq,"transcript_version":self.transcript_version});
         // Internal callers and unchanged dashboard polls do not serialize caption history.
         if requested.is_some_and(|seen| seen != self.transcript_version) {
-            state["transcript"] = json!(self.transcript.iter().map(|line|
-                json!({"seq":line.seq,"en":line.en,"vi":line.vi})).collect::<Vec<_>>());
+            state["transcript"] = json!(self.transcript.iter().map(|line| {
+                let mut row = json!({"seq":line.seq,"en":line.en,"vi":line.vi});
+                if line.vi_skipped { row["vi_skipped"] = json!(true); }
+                row
+            }).collect::<Vec<_>>());
         }
         state
     }
@@ -844,6 +860,28 @@ mod tests {
         assert_eq!(live.translation.en, "first");
         assert_eq!(live.translation.vi.as_deref(), Some("một"));
         assert_eq!(live.translation.seq, Some(1));
+    }
+
+    #[test]
+    fn truncated_vietnamese_marks_only_the_matching_row_and_recovers() {
+        let mut live = Live { generation: 4, phase: Phase::Listening, translate: true, ..Live::default() };
+        live.event(Message::Caption(4, "long".into(), None, Some(1))).unwrap();
+        let skip = |n, en: &str| Message::CaptionSkip(n, en.into(), 1);
+        live.event(skip(3, "long")).unwrap();
+        live.event(skip(4, "wrong")).unwrap();
+        assert!(!live.transcript[0].vi_skipped);
+        live.event(parse(br#"{"v":1,"type":"caption_skip","session":4,"en":"long","seq":1}"#).unwrap()).unwrap();
+        let version = live.transcript_version;
+        live.event(skip(4, "long")).unwrap();
+        assert_eq!(live.transcript_version, version);
+        assert_eq!(live.call("live_state", &json!({"transcript_since":0}))["transcript"][0]["vi_skipped"], true);
+        live.event(Message::Caption(4, "long".into(), Some("partial".into()), Some(1))).unwrap();
+        assert!(live.transcript[0].vi.is_none());
+        live.event(Message::Caption(4, "short".into(), None, Some(2))).unwrap();
+        live.event(Message::Caption(4, "short".into(), Some("ngắn".into()), Some(2))).unwrap();
+        assert_eq!(live.transcript[1].vi.as_deref(), Some("ngắn"));
+        assert!(live.translate);
+        assert!(parse(br#"{"v":1,"type":"caption_skip","session":4,"en":"long","seq":0}"#).is_none());
     }
 
     #[test]

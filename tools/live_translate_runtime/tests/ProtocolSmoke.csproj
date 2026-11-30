@@ -10,5 +10,6 @@
     <Compile Include="../CheckTiming.cs" Link="CheckTiming.cs" />
     <Compile Include="../Protocol.cs" Link="Protocol.cs" />
     <Compile Include="../CaptionTranslationQueue.cs" Link="CaptionTranslationQueue.cs" />
+    <Compile Include="../OfflineTranslation.cs" Link="OfflineTranslation.cs" />
   </ItemGroup>
 </Project>

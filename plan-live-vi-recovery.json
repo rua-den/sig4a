@@ -1,0 +1,17 @@
+{
+  "title": "Sig4a Live Translate: preserve the VI row and recover after a truncated reply",
+  "baseline": "6423a7350d217946df631c18d3e5703778d6e13c",
+  "status": "in_progress",
+  "scope": [
+    "Separate bounded, escaped English context from the current target to avoid translating the continuation twice.",
+    "Discard an authenticated truncated Vietnamese result and continue with the next caption; indicate the single affected row.",
+    "Do not change Sherpa, model routing, local Ollama identity checks, output limits or microphone behavior."
+  ],
+  "gates": {
+    "compute_protocol_and_queue": "verified",
+    "real_local_gemma_fixtures": "pending",
+    "windows_exact_candidate": "pending",
+    "independent_review": "pending",
+    "physical_windows_mic_and_playback": "pending"
+  }
+}
