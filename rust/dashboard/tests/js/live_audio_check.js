@@ -22,8 +22,12 @@ const regular = await api.live_start({source:'playback',device_id:null,translate
 check('Rust prevents duplicate and regular starts while checking', duplicate.checking && regular.checking);
 check('silence has a routing hint, not an unavailable error', await notice('Không thấy tín hiệu'));
 await waitIdle();choose('audible');
-check('playback gain starts at zero', $('live-gain').value==='0');
-setv('live-gain','18','change');await begin();
+// Changing the device clears the previous check asynchronously and locks controls.
+check('playback gain starts at zero after device selection settles',
+ await waitFor(() => !$('live-gain').disabled && $('live-gain').value==='0', 2500));
+setv('live-gain','18','change');
+check('playback gain was applied', $('live-gain').value==='18');
+await begin();
 check('gain is locked during an active capture', $('live-gain').disabled);
 check('live audio meter is visible and bounded', await waitFor(() => !$('live-check-meter').hidden && $('live-check-meter').value===42, 2300));
 check('audible with model but no text is distinct', await notice('chưa nhận được mẫu tiếng Anh'));
