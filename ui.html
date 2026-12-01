@@ -211,7 +211,7 @@ textarea:focus{outline:0;border-color:var(--accent)}
    </div>
    <p class="hint" id="live-privacy">Chỉ nghe sau khi bấm Bắt đầu hoặc Tiếp tục. Giữ tối đa 120 đoạn gần nhất trong phiên, không lưu vào máy.</p>
    <details class="live-settings" id="live-settings"><summary>Tuỳ chọn âm thanh và model</summary>
-   <div class="live-source-controls"><label class="live-field">Nguồn âm thanh<select id="live-source"><option value="playback">Tiếng máy</option><option value="mic">Micro</option></select></label><label class="live-field">Thiết bị<select id="live-device"></select></label><p class="hint live-source-hint" id="live-source-hint">Tiếng máy nghe mọi ứng dụng phát âm thanh qua thiết bị đã chọn, gồm cả thông báo.</p></div>
+   <div class="live-source-controls"><label class="live-field">Nguồn âm thanh<select id="live-source"><option value="playback">Tiếng máy</option><option value="mic">Micro</option></select></label><label class="live-field">Thiết bị<select id="live-device"></select></label><label class="live-field">Tăng âm cho nguồn này<select id="live-gain" aria-describedby="live-gain-hint"><option value="0">Tắt (0 dB)</option><option value="6">+6 dB</option><option value="12">+12 dB</option><option value="18">+18 dB</option><option value="24">+24 dB</option></select></label><p class="hint live-source-hint" id="live-source-hint">Tiếng máy nghe mọi ứng dụng phát âm thanh qua thiết bị đã chọn, gồm cả thông báo.</p><p class="hint live-source-hint" id="live-gain-hint">Chỉ tăng âm trong Sig4a, không đổi âm lượng Windows. Bắt đầu ở 0 dB, thử từng mức; giảm nếu nghe rè hoặc nhiều nhiễu.</p></div>
    <div class="toolactions live-options"><label><input type="checkbox" id="live-translate" checked> Bản dịch tiếng Việt thử nghiệm</label><button class="b" id="live-english-only" type="button">Chỉ phụ đề English</button><label><input type="checkbox" id="live-pin"> Ghim cửa sổ trên cùng</label></div>
    <p class="hint" id="live-vi-warning" hidden>Gemma 4 E2B chạy cục bộ và đọc tối đa hai cụm tiếng Anh trước đó. Nếu cụm kết thúc giữa câu, bản dịch có thể đợi thêm tối đa 1 giây để lấy ngữ cảnh. Hãy đối chiếu tên, số và ý quan trọng với tiếng Anh.</p><input type="checkbox" id="live-consent" hidden checked>
    <section class="modelcard" id="live-model-setup" aria-labelledby="live-model-heading">
@@ -231,7 +231,7 @@ textarea:focus{outline:0;border-color:var(--accent)}
     <button class="b" id="live-check-stop" type="button" disabled>Dừng thử</button>
    </div>
    <div id="live-check-result" hidden>
-    <meter id="live-check-meter" min="0" max="100" value="0" aria-label="Mức âm thanh trong lần thử"></meter>
+    <meter id="live-check-meter" min="0" max="100" value="0" aria-label="Mức tín hiệu nhận giọng trước tăng âm"></meter>
     <p class="hint" id="live-check-status" role="status"></p>
     <p class="hint" id="live-check-model" hidden></p>
     <div id="live-check-sample" class="result" aria-label="Mẫu tiếng Anh trong lần thử" hidden></div>
@@ -1040,6 +1040,17 @@ async function cancelLiveModel(){
  try{const result=await api.live_model_cancel(page,session);if(current())renderLiveModel(result)}catch(_){if(current())$('live-model-status').textContent='Không gửi được yêu cầu hủy. Đóng app để dừng tiến trình.'}
  finally{if(current()){liveModelRequest=false;syncLiveControls();void pollLiveModel()}}
 }
+const liveGainChoices=[0,6,12,18,24];
+const liveGains={mic:0,playback:0};
+for(const src of Object.keys(liveGains)){
+ try {
+  const value=Number(localStorage.getItem('sig4a.live.gain.'+src));
+  if(liveGainChoices.includes(value))liveGains[src]=value;
+ } catch(_){} // The embedded browser may not offer persistent storage.
+}
+function liveGain(){
+ return liveGains[$('live-source').value]??0;
+}
 function syncLiveControls(){
  const active=['starting','listening','stopping'].includes(liveState.phase);
  const work=active||liveState.listing||liveRequest;
@@ -1049,6 +1060,7 @@ function syncLiveControls(){
  // A source/device change may cancel a check; regular capture still locks these selectors.
  const sourceLocked=(active&&!checkActive)||liveState.listing||liveRequest||modelWork;
  $('live-source').disabled=sourceLocked;$('live-device').disabled=sourceLocked;
+ $('live-gain').disabled=work||modelWork;$('live-gain').value=String(liveGain());
  $('live-translate').disabled=work;$('live-consent').disabled=work;$('live-english-only').disabled=work||modelWork;
  const vi=$('live-translate').checked;
  $('live-vi').dataset.placeholder=checkActive?'Không dịch trong lần thử âm thanh.':vi?'Đang chờ bản dịch…':'Đang tắt dịch tiếng Việt.';
@@ -1083,7 +1095,8 @@ function liveDevices(){
  $('live-source-hint').textContent=src==='playback'?'Tiếng máy nghe mọi ứng dụng phát âm thanh qua thiết bị đã chọn, gồm cả thông báo.':'Chọn đúng micro cần dùng. Ứng dụng không tự chuyển nguồn.';
 }
 const checkLabels={
- silent:'Không thấy tín hiệu. Phát tiếng hoặc nói vào micro đã chọn rồi thử lại.',
+ silent:'Không thấy tín hiệu đủ rõ cho nhận giọng. Kiểm tra nguồn, phát tiếng hoặc nói vào micro rồi thử lại.',
+ weak_sample:'Đã nhận được mẫu tiếng Anh sau khi xử lý, nhưng tín hiệu đầu vào yếu.',
  audible_no_sample:'Có tín hiệu âm thanh, nhưng chưa nhận được mẫu tiếng Anh.',
  model_unavailable:'Có tín hiệu âm thanh, nhưng không mở được model tiếng Anh.',
  model_not_ready:'Có tín hiệu âm thanh, nhưng model tiếng Anh chưa khởi động xong trong thời gian thử.',
@@ -1105,7 +1118,7 @@ function renderAudioCheck(check){
  const modelText=check?.model===false&&check?.outcome!=='model_unavailable'?
   'Model nhận dạng tiếng Anh chưa sẵn sàng; lần thử vẫn đo mức âm thanh.':'';
  model.hidden=!modelText;if(model.textContent!==modelText)model.textContent=modelText;
- const phrase=check?.signal?check.sample||'':'';
+ const phrase=check?.sample||'';
  sample.hidden=!phrase;if(sample.textContent!==phrase)sample.textContent=phrase;
 }
 function renderLive(state){
@@ -1220,6 +1233,15 @@ function clearCheckOnSelection(){
 }
 $('live-source').addEventListener('change',()=>{clearCheckOnSelection();liveDevicesKey=null;liveDevices();syncLiveControls()});
 $('live-device').addEventListener('change',()=>{clearCheckOnSelection();syncLiveControls()});
+$('live-gain').addEventListener('change',()=>{
+ const select=$('live-gain'),src=$('live-source').value,value=Number(select.value);
+ if(!select.disabled&&Object.hasOwn(liveGains,src)&&liveGainChoices.includes(value)){
+  liveGains[src]=value;
+  try { localStorage.setItem('sig4a.live.gain.'+src,String(value)) } catch(_){}
+  clearCheckOnSelection();
+ }
+ syncLiveControls();
+});
 $('live-translate').addEventListener('change',()=>{$('live-consent').checked=false;syncLiveControls()});
 $('live-english-only').addEventListener('click',()=>{$('live-translate').checked=false;$('live-consent').checked=false;syncLiveControls();$('live-start').focus()});
 $('live-consent').addEventListener('change',syncLiveControls);
@@ -1229,12 +1251,12 @@ $('live-model-verify').addEventListener('click',()=>void beginLiveModel('verify'
 $('live-model-install').addEventListener('click',()=>void beginLiveModel('install'));
 $('live-model-cancel').addEventListener('click',()=>void cancelLiveModel());
 $('live-check-start').addEventListener('click',()=>{
- const payload={source:$('live-source').value,device_id:$('live-device').value||null};
+ const payload={source:$('live-source').value,device_id:$('live-device').value||null,gain_db:liveGain()};
  void liveCommand('live_check_start',payload);
 });
 $('live-check-stop').addEventListener('click',()=>void liveCommand('live_check_stop'));
 $('live-start').addEventListener('click',()=>{
- const payload={source:$('live-source').value,device_id:$('live-device').value||null,
+ const payload={source:$('live-source').value,device_id:$('live-device').value||null,gain_db:liveGain(),
                 translate:$('live-translate').checked,consent:$('live-consent').checked};
  void liveCommand('live_start',payload);
 });

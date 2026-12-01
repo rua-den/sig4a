@@ -59,6 +59,16 @@ fn bounded(value: &Value, max: usize) -> Option<&str> {
 fn source(value: &Value) -> Option<&str> {
     value.as_str().filter(|s| matches!(*s, "playback" | "mic"))
 }
+fn input_gain(value: &Value) -> Option<u64> {
+    match value.get("gain_db") {
+        None => Some(0),
+        Some(v) => v.as_u64().filter(|db| matches!(db, 0 | 6 | 12 | 18 | 24)),
+    }
+}
+fn with_input_gain(mut request: Value, gain: u64) -> Value {
+    if gain != 0 { request["gain_db"] = json!(gain); }
+    request
+}
 fn keys(value: &Value, required: &[&str], optional: &[&str]) -> bool {
     value.as_object().is_some_and(|o| {
         required.iter().all(|k| o.contains_key(*k))
@@ -425,8 +435,7 @@ impl AudioCheck {
 
     fn finish(&mut self) {
         self.level = 0;
-        if !self.signal { self.sample = None; }
-        self.outcome = Some(if !self.signal { "silent" }
+        self.outcome = Some(if !self.signal { if self.sample.is_some() { "weak_sample" } else { "silent" } }
             else if self.sample.is_some() { "sample" }
             else { match self.model {
                 Some(false) => "model_unavailable",
@@ -563,11 +572,11 @@ impl Live {
         self.check = None;
         self.code = None;
         let selection = (|| {
-            if !keys(value, &["source","device_id"], &[]) { return None; }
+            if !keys(value, &["source","device_id"], &["gain_db"]) { return None; }
             let source = source(&value["source"])?;
-            Some((source, self.selected_device(source, &value["device_id"])?))
+            Some((source, self.selected_device(source, &value["device_id"])?, input_gain(value)?))
         })();
-        let Some((source, device_id)) = selection else {
+        let Some((source, device_id, gain)) = selection else {
             self.check = Some(AudioCheck {outcome:Some("unavailable"),..AudioCheck::default()});
             return;
         };
@@ -578,7 +587,7 @@ impl Live {
         self.check = Some(AudioCheck::default());
         self.phase = Phase::Starting;
         self.deadline = Some(Instant::now() + CHECK_START_TIMEOUT);
-        self.send(json!({"v":1,"type":"check_start","session":self.generation,"source":source,"device_id":device_id}), true);
+        self.send(with_input_gain(json!({"v":1,"type":"check_start","session":self.generation,"source":source,"device_id":device_id}), gain), true);
     }
 
     fn check_clear(&mut self) {
@@ -591,7 +600,7 @@ impl Live {
         self.check = None;
         self.clear_transcript();
         self.code = None;
-        let Some((source, device_id, translate)) = self.start_args(value) else {
+        let Some((source, device_id, translate, gain)) = self.start_args(value) else {
             self.code = Some("device_missing");
             return;
         };
@@ -600,15 +609,15 @@ impl Live {
         self.translate = translate;
         self.phase = Phase::Starting;
         self.deadline = Some(Instant::now() + START_TIMEOUT);
-        self.send(json!({"v":1,"type":"start","session":self.generation,"source":source,"device_id":device_id,"translate":translate}), true);
+        self.send(with_input_gain(json!({"v":1,"type":"start","session":self.generation,"source":source,"device_id":device_id,"translate":translate}), gain), true);
     }
 
-    fn start_args(&self, value: &Value) -> Option<(String, Option<String>, bool)> {
-        if !keys(value, &["source","device_id","translate","consent"], &[]) { return None; }
+    fn start_args(&self, value: &Value) -> Option<(String, Option<String>, bool, u64)> {
+        if !keys(value, &["source","device_id","translate","consent"], &["gain_db"]) { return None; }
         let source = source(&value["source"])?;
         let translate = value["translate"].as_bool()?;
         let device = self.selected_device(source, &value["device_id"])?;
-        Some((source.to_owned(), device, translate))
+        Some((source.to_owned(), device, translate, input_gain(value)?))
     }
 
     fn selected_device(&self, source: &str, value: &Value) -> Option<Option<String>> {
@@ -1009,6 +1018,26 @@ mod tests {
         live.check_clear();
         live.event(Message::CheckSample(10,"late check result".into())).unwrap();
         assert!(live.check.is_none());
+    }
+
+    #[test]
+    fn gain_is_opt_in_validated_and_does_not_hide_a_weak_sample() {
+        let live = Live::default();
+        let mut args = json!({"source":"playback","device_id":null,"translate":true,"consent":false});
+        assert_eq!(live.start_args(&args).unwrap().3, 0);
+        for valid in [0, 6, 12, 18, 24] {
+            args["gain_db"] = json!(valid);
+            assert_eq!(live.start_args(&args).unwrap().3, valid);
+            assert_eq!(with_input_gain(json!({"type":"start"}), valid).get("gain_db").is_some(), valid != 0);
+        }
+        for invalid in [json!(-6), json!(5), json!(30), json!(6.0), json!("6"), json!(null)] {
+            args["gain_db"] = invalid;
+            assert!(live.start_args(&args).is_none());
+        }
+        let mut check = AudioCheck {sample:Some("recognized after boost".into()), ..AudioCheck::default()};
+        check.finish();
+        assert_eq!(check.outcome, Some("weak_sample"));
+        assert_eq!(check.sample.as_deref(), Some("recognized after boost"));
     }
 
     #[test]

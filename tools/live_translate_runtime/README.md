@@ -110,3 +110,10 @@ unavailable hardware is explicitly logged as a skip, never a capture pass. The
 script measures started-ACK to stopped-ACK with runner slack, not the exact
 PCM cutoff. It is not in the distributable and neither opens a microphone nor logs
 device names or captions. A hosted virtual endpoint is not physical proof.
+
+### Input level and gain
+Audio Check measures the mono input before gain. Stereo cancellation can make this
+level low even when the Windows device meter moves. Gain cannot recover a cancelled
+signal. The same bounded gain is used for the sample and Live Translate: start
+at 0 dB and increase one step only when speech is too quiet. This does not change
+Windows volume. High settings also amplify noise and can clip peaks.

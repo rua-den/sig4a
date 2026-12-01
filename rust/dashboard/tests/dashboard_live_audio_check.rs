@@ -40,9 +40,13 @@ fn dashboard_audio_check_explicit_stale_safe_and_bounded() {
     let expected = [("playback","silent"),("playback","audible"),("playback","no-model"),("playback","pending-model"),("mic","mic"),
         ("playback","locked"),("playback","abort-hang"),("playback","hang"),("mic","mic"),("mic","mic")];
     run.rust_check("each explicit test starts exactly one chosen source/device and cannot request VI",
-        checks.len() == expected.len() && checks.iter().zip(expected).all(|(row,(src,dev))|
+        checks.len() == expected.len() && checks.iter().zip(expected).enumerate().all(|(idx,(row,(src,dev)))|
             row["source"] == src && row["device_id"] == dev && row.get("translate").is_none() &&
-            row.as_object().is_some_and(|object|object.len()==5)),
+            match (src,idx) {
+                ("mic",_) => row.get("gain_db").and_then(Value::as_u64)==Some(6),
+                ("playback",1) => row.get("gain_db").and_then(Value::as_u64)==Some(18),
+                _ => row.get("gain_db").is_none(),
+            }),
         format!("{checks:?}"));
     run.rust_check("regular capture never starts and aborts use their own wire command",
         !commands.iter().any(|row|row["type"]=="start") &&

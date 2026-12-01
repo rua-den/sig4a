@@ -1,4 +1,5 @@
 using Sig4a.LiveTranslation;
+using System.Buffers.Binary;
 using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
@@ -70,11 +71,42 @@ Invalid(() => Read("""{"v":1,"type":"check_start","source":"playback","session":
 Invalid(() => Read("""{"v":1,"type":"check_start","source":"mic","session":5,"device_id":null}"""));
 Invalid(() => Read("""{"v":1,"type":"check_stop","session":5,"source":"mic"}"""));
 Invalid(() => Read("""{"v":1,"type":"check_stop","session":0}"""));
-Check(CheckTiming.Meter(0, 1, 1) == 0);
-Check(CheckTiming.Meter(double.PositiveInfinity, 1, 1) == 0);
-Check(CheckTiming.Meter(double.NaN, 1, 1) == 0);
-Check(CheckTiming.Meter(1, 1, 1) == 100);
-Check(CheckTiming.Meter(.01, 1, 1) is > 60 and < 70);
+Check(CheckTiming.Meter(0, 1) == 0);
+Check(CheckTiming.Meter(double.PositiveInfinity, 1) == 0);
+Check(CheckTiming.Meter(double.NaN, 1) == 0);
+Check(CheckTiming.Meter(1, 1) == 100);
+Check(CheckTiming.Meter(.01, 1) is > 60 and < 70);
+// Conformance vectors are float, PCM16, PCM24 and PCM32, with both shared use sites.
+static byte[] StereoFloat(float left, float right)
+{
+    var bytes = new byte[8];
+    BinaryPrimitives.WriteInt32LittleEndian(bytes, BitConverter.SingleToInt32Bits(left));
+    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), BitConverter.SingleToInt32Bits(right));
+    return bytes;
+}
+static int InputMeter(float mono) => CheckTiming.Meter((double)mono * mono, 1);
+Check(Read("""{"v":1,"type":"start","session":5,"source":"mic","device_id":"selected","translate":true,"gain_db":24}""").GainDb == 24);
+Check(Read("""{"v":1,"type":"check_start","session":5,"source":"playback","device_id":null,"gain_db":6}""").GainDb == 6);
+Check(Read("""{"v":1,"type":"check_start","session":5,"source":"playback","device_id":null}""").GainDb == 0);
+foreach (var badGain in new[] {"null", "\"6\"", "-6", "5", "25", "6.0", "true"})
+    Invalid(() => Read("{\"v\":1,\"type\":\"check_start\",\"session\":5,\"source\":\"playback\",\"device_id\":null,\"gain_db\":" + badGain + "}"));
+Invalid(() => Read("""{"v":1,"type":"stop","session":5,"gain_db":0}"""));
+Invalid(() => Read("""{"v":1,"type":"check_start","session":5,"source":"playback","device_id":null,"gain_db":6,"stray":true}"""));
+float inPhase = AudioInput.ReadMono(StereoFloat(.1f, .1f), 4, true);
+float oneSided = AudioInput.ReadMono(StereoFloat(.1f, 0), 4, true);
+float opposite = AudioInput.ReadMono(StereoFloat(.1f, -.1f), 4, true);
+Check(InputMeter(inPhase) == 67 && InputMeter(oneSided) == 57 && InputMeter(opposite) == 0);
+Check(AudioInput.ReadMono(StereoFloat(float.NaN, .5f), 4, true) == .25f);
+Check(AudioInput.ReadMono(StereoFloat(float.PositiveInfinity, float.NegativeInfinity), 4, true) == 0);
+Check(AudioInput.ReadMono(new byte[] { 0, 64, 0, 0 }, 2, false) == .25f);
+Check(AudioInput.ReadMono(new byte[] { 0, 0, 64, 0, 0, 192 }, 3, false) == 0);
+Check(AudioInput.ReadMono(new byte[] { 0, 0, 0, 64, 0, 0, 0, 0 }, 4, false) == .25f);
+Check(AudioInput.Boost(inPhase, AudioInput.Multiplier(0)) == inPhase);
+Check(AudioInput.Boost(.01f, AudioInput.Multiplier(24)) is > .158f and < .16f);
+Check(AudioInput.Boost(1f, AudioInput.Multiplier(24)) == 1);
+Check(AudioInput.Boost(-1f, AudioInput.Multiplier(24)) == -1);
+Check(AudioInput.Boost(opposite, AudioInput.Multiplier(24)) == 0);
+
 using var cancelled = new ManualResetEvent(false);
 using var driver = new ManualResetEvent(false);
 // The callback intentionally never finishes until after the exact native five-second

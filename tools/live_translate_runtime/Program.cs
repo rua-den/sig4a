@@ -252,7 +252,7 @@ static class Program
                             if (!AcquirePackage(cmd.Session)) break;
                             lastId = cmd.Session;
                             lastWasCheck = false;
-                            Active = new Session(cmd.Session, cmd.Source!, cmd.Device, cmd.Translate, packageLease!.Root);
+                            Active = new Session(cmd.Session, cmd.Source!, cmd.Device, cmd.Translate, cmd.GainDb, packageLease!.Root);
                             Active.Work = Task.Run(Active.Run);
                             break;
                         case "check_start":
@@ -261,7 +261,7 @@ static class Program
                             if (!AcquirePackage(cmd.Session)) break;
                             lastId = cmd.Session;
                             lastWasCheck = true;
-                            var check = new CheckSession(cmd.Session, cmd.Source!, cmd.Device, packageLease!.Root);
+                            var check = new CheckSession(cmd.Session, cmd.Source!, cmd.Device, cmd.GainDb, packageLease!.Root);
                             Checking = check;
                             check.Work = check.Run();
                             break;
