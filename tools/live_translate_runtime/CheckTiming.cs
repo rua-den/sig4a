@@ -20,10 +20,10 @@ static class CheckTiming
     internal static int WaitWindow(WaitHandle cancelled, WaitHandle driverStopped, int duration = WindowMs) =>
         WaitHandle.WaitAny([cancelled, driverStopped], duration);
 
-    internal static int Meter(double energy, int frames, int channels)
+    internal static int Meter(double energy, int frames)
     {
-        if (!double.IsFinite(energy) || energy <= 0 || frames <= 0 || channels <= 0) return 0;
-        double rms = Math.Sqrt(energy / ((double)frames * channels));
+        if (!double.IsFinite(energy) || energy <= 0 || frames <= 0) return 0;
+        double rms = Math.Sqrt(energy / frames);
         double db = 20 * Math.Log10(rms);
         return (int)Math.Round(Math.Clamp((db + 60) * 100 / 60, 0, 100));
     }

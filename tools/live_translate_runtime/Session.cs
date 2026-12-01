@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
@@ -6,8 +5,9 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using SherpaOnnx;
 
-sealed partial class Session(long id, string source, string? deviceId, bool translate, WindowsModelPaths.Pin packageRoot)
+sealed partial class Session(long id, string source, string? deviceId, bool translate, int gainDb, WindowsModelPaths.Pin packageRoot)
 {
+    readonly float gain = AudioInput.Multiplier(gainDb);
     internal long Id => id;
     OfflineTranslation? translator;
     Task? translationWork;
@@ -112,23 +112,9 @@ sealed partial class Session(long id, string source, string? deviceId, bool tran
                     return;
                 }
                 var mono = new float[frames];
-                for (int i = 0, j = 0; i < frames; i++)
-                {
-                    double sum = 0;
-                    for (int ch = 0; ch < format.Channels; ch++, j += width)
-                    {
-                        var data = e.Buffer.AsSpan(j, width);
-                        float x = floats ? BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(data))
-                            : width switch
-                            {
-                                2 => BinaryPrimitives.ReadInt16LittleEndian(data) / 32768f,
-                                3 => (data[0] | data[1] << 8 | ((sbyte)data[2] << 16)) / 8388608f,
-                                _ => BinaryPrimitives.ReadInt32LittleEndian(data) / 2147483648f
-                            };
-                        if (float.IsFinite(x)) sum += Math.Clamp(x, -1f, 1f);
-                    }
-                    mono[i] = (float)(sum / format.Channels);
-                }
+                int stride = width * format.Channels;
+                for (int i = 0; i < frames; i++)
+                    mono[i] = AudioInput.Boost(AudioInput.ReadMono(e.Buffer.AsSpan(i * stride, stride), width, floats), gain);
                 // An overrun terminates rather than silently skipping or accumulating audio.
                 if (!audio.Writer.TryWrite(mono)) audio.Writer.TryComplete(new InvalidDataException());
             };
@@ -155,7 +141,7 @@ sealed partial class Session(long id, string source, string? deviceId, bool tran
             {
                 translator = new OfflineTranslation(
                     (seq, en, vi) => Program.Translated(this, seq, en, vi),
-                    (seq, en) => Program.TranslationSkipped(this, seq, en),
+                    (seq, en, reason) => Program.TranslationSkipped(this, seq, en, reason),
                     () => Program.TranslatorUnavailable(this), cancel.Token);
                 translationWork = Task.Run(translator.Run);
             }

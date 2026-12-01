@@ -8,52 +8,55 @@ using System.Text.Json;
 using Sig4a.LiveTranslation;
 
 // Fixed local Ollama backend. Renderer input can never change endpoint/model.
-sealed class OfflineTranslation(Action<long, string, string> translated, Action<long, string> skipped, Action unavailable, CancellationToken sessionToken)
+sealed class OfflineTranslation(Action<long, string, string> translated, Action<long, string, string> skipped, Action unavailable, CancellationToken sessionToken)
 {
     internal const string Endpoint = "http://127.0.0.1:11434";
     internal const string Model = "gemma4:e2b:local";
     const int TcpStateEstablished = 5, TcpOwnerPidAll = 5, AddressFamilyInet = 2, EntrySize = 24;
-    readonly CaptionTranslationQueue queue = new();
+    readonly CaptionTranslationQueue queue = new(itemDropped: (seq, en) => skipped(seq, en, "evicted"));
     internal bool Released { get; private set; } = true;
     internal event Action? InferenceDispatched;
     internal void Enqueue(long seq, string en) => queue.Enqueue(seq, en);
 
-    internal async Task Run()
+    internal Task Run() => RunGuarded(RunCore);
+
+    async Task RunCore()
     {
         int? pinnedPid = null;
         DateTime? pinnedStart = null;
-        try
+        using var transport = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.Zero, ConnectTimeout = TimeSpan.FromSeconds(1), ConnectCallback = (ctx, ct) =>
         {
-            using var transport = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.Zero, ConnectTimeout = TimeSpan.FromSeconds(1), ConnectCallback = (ctx, ct) =>
-            {
-                if (ctx.DnsEndPoint.Host != "127.0.0.1" || ctx.DnsEndPoint.Port != 11434) throw new IOException();
-                return OwnedOllamaSocket(11434, ct, (pid, start) => {
-                    if (pinnedPid is null) { pinnedPid = pid; pinnedStart = start; return true; }
-                    return pinnedPid == pid && pinnedStart == start;
-                });
-            }};
-            using var client = new HttpClient(transport) { BaseAddress = new Uri(Endpoint), Timeout = Timeout.InfiniteTimeSpan };
-            using (var preflight = CancellationTokenSource.CreateLinkedTokenSource(sessionToken))
-            {
-                preflight.CancelAfter(TimeSpan.FromSeconds(3));
-                using var version = await client.GetAsync("/api/version", HttpCompletionOption.ResponseHeadersRead, preflight.Token);
-                version.EnsureSuccessStatusCode();
-                if (version.Content.Headers.ContentLength is > 16_384) throw new IOException();
-                using var versionDoc = JsonDocument.Parse(await ReadBounded(version.Content, 16_384, preflight.Token));
-                if (!Version.TryParse(versionDoc.RootElement.GetProperty("version").GetString(), out var daemonVersion) || daemonVersion < new Version(0, 40, 13)) throw new IOException("Ollama version lacks local model routing");
-                using var response = await client.GetAsync("/api/tags", HttpCompletionOption.ResponseHeadersRead, preflight.Token);
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength is > 262_144) throw new IOException();
-                using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, preflight.Token), new JsonDocumentOptions { MaxDepth = 8 });
-                if (!HasExactLocalModel(doc.RootElement)) throw new IOException("gemma4:e2b is not installed locally");
-            }
-            await RunQueue(client).ConfigureAwait(false);
+            if (ctx.DnsEndPoint.Host != "127.0.0.1" || ctx.DnsEndPoint.Port != 11434) throw new IOException();
+            return OwnedOllamaSocket(11434, ct, (pid, start) => {
+                if (pinnedPid is null) { pinnedPid = pid; pinnedStart = start; return true; }
+                return pinnedPid == pid && pinnedStart == start;
+            });
+        }};
+        using var client = new HttpClient(transport) { BaseAddress = new Uri(Endpoint), Timeout = Timeout.InfiniteTimeSpan };
+        using (var preflight = CancellationTokenSource.CreateLinkedTokenSource(sessionToken))
+        {
+            preflight.CancelAfter(TimeSpan.FromSeconds(3));
+            using var version = await client.GetAsync("/api/version", HttpCompletionOption.ResponseHeadersRead, preflight.Token);
+            version.EnsureSuccessStatusCode();
+            if (version.Content.Headers.ContentLength is > 16_384) throw new IOException();
+            using var versionDoc = JsonDocument.Parse(await ReadBounded(version.Content, 16_384, preflight.Token));
+            if (!Version.TryParse(versionDoc.RootElement.GetProperty("version").GetString(), out var daemonVersion) || daemonVersion < new Version(0, 40, 13)) throw new IOException("Ollama version lacks local model routing");
+            using var response = await client.GetAsync("/api/tags", HttpCompletionOption.ResponseHeadersRead, preflight.Token);
+            response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength is > 262_144) throw new IOException();
+            using var doc = JsonDocument.Parse(await ReadBounded(response.Content, 262_144, preflight.Token), new JsonDocumentOptions { MaxDepth = 8 });
+            if (!HasExactLocalModel(doc.RootElement)) throw new IOException("gemma4:e2b is not installed locally");
         }
+        await RunQueue(client).ConfigureAwait(false);
+    }
+
+    internal async Task RunGuarded(Func<Task> work)
+    {
+        try { await work().ConfigureAwait(false); }
         catch (OperationCanceledException) when (sessionToken.IsCancellationRequested) { }
         catch (Exception) { unavailable(); }
     }
 
-    // Called by Run only after the trusted local transport and model preflight.
     internal async Task RunQueue(HttpClient client)
     {
         await foreach (var job in queue.Reader.ReadAllAsync(sessionToken))
@@ -81,12 +84,15 @@ sealed class OfflineTranslation(Action<long, string, string> translated, Action<
             if (reason == "length")
             {
                 // A verified cut-off is a failure of this caption, not of the daemon.
-                skipped(job.Seq, job.En);
+                skipped(job.Seq, job.En, "length");
                 continue;
             }
             if (reason != "stop") throw new IOException("unverified local response");
-            if (vi.Trim().Length > 0)
-                translated(job.Seq, job.En, StripCaptionTags(vi));
+            var output = StripCaptionTags(vi);
+            if (output.Length > 0)
+                translated(job.Seq, job.En, output);
+            else
+                skipped(job.Seq, job.En, "empty");
         }
     }
 

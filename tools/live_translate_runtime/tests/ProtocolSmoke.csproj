@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="inference/**/*.cs;setup/**/*.cs" />
+    <Compile Include="../AudioInput.cs" Link="AudioInput.cs" />
     <Compile Include="../CheckTiming.cs" Link="CheckTiming.cs" />
     <Compile Include="../Protocol.cs" Link="Protocol.cs" />
     <Compile Include="../CaptionTranslationQueue.cs" Link="CaptionTranslationQueue.cs" />

@@ -44,7 +44,7 @@ enum Message {
     Devices(Vec<Device>),
     Status(u64, bool),
     Caption(u64, String, Option<String>, Option<u64>),
-    CaptionSkip(u64, String, u64),
+    CaptionSkip(u64, String, u64, &'static str),
     Error(u64, &'static str),
     CheckStarted(u64),
     CheckStopped(u64, bool),
@@ -58,6 +58,16 @@ fn bounded(value: &Value, max: usize) -> Option<&str> {
 }
 fn source(value: &Value) -> Option<&str> {
     value.as_str().filter(|s| matches!(*s, "playback" | "mic"))
+}
+fn input_gain(value: &Value) -> Option<u64> {
+    match value.get("gain_db") {
+        None => Some(0),
+        Some(v) => v.as_u64().filter(|db| matches!(db, 0 | 6 | 12 | 18 | 24)),
+    }
+}
+fn with_input_gain(mut request: Value, gain: u64) -> Value {
+    if gain != 0 { request["gain_db"] = json!(gain); }
+    request
 }
 fn keys(value: &Value, required: &[&str], optional: &[&str]) -> bool {
     value.as_object().is_some_and(|o| {
@@ -101,9 +111,16 @@ fn parse(bytes: &[u8]) -> Option<Message> {
             let seq = if let Some(seq) = v.get("seq") { Some(session(seq, false)?) } else { None };
             Some(Message::Caption(n, en, vi, seq))
         }
-        "caption_skip" if keys(&v, &["v","type","session","en","seq"], &[]) =>
+        "caption_skip" if keys(&v, &["v","type","session","en","seq"], &["reason"]) => {
+            let reason = match v.get("reason") {
+                None => "length",
+                Some(value) => match value.as_str()? {
+                    "length" => "length", "evicted" => "evicted", "empty" => "empty", _ => return None,
+                },
+            };
             Some(Message::CaptionSkip(session(&v["session"], false)?,
-                bounded(&v["en"], 2048)?.into(), session(&v["seq"], false)?)),
+                bounded(&v["en"], 2048)?.into(), session(&v["seq"], false)?, reason))
+        }
         "check_status" => match v["state"].as_str()? {
             "started" if keys(&v, &["v","type","session","state"], &[]) =>
                 Some(Message::CheckStarted(session(&v["session"], false)?)),
@@ -400,7 +417,7 @@ struct TranscriptLine {
     seq: u64,
     en: String,
     vi: Option<String>,
-    vi_skipped: bool,
+    vi_skip_reason: Option<&'static str>,
 }
 #[derive(Default)]
 struct AudioCheck {
@@ -418,8 +435,7 @@ impl AudioCheck {
 
     fn finish(&mut self) {
         self.level = 0;
-        if !self.signal { self.sample = None; }
-        self.outcome = Some(if !self.signal { "silent" }
+        self.outcome = Some(if !self.signal { if self.sample.is_some() { "weak_sample" } else { "silent" } }
             else if self.sample.is_some() { "sample" }
             else { match self.model {
                 Some(false) => "model_unavailable",
@@ -556,11 +572,11 @@ impl Live {
         self.check = None;
         self.code = None;
         let selection = (|| {
-            if !keys(value, &["source","device_id"], &[]) { return None; }
+            if !keys(value, &["source","device_id"], &["gain_db"]) { return None; }
             let source = source(&value["source"])?;
-            Some((source, self.selected_device(source, &value["device_id"])?))
+            Some((source, self.selected_device(source, &value["device_id"])?, input_gain(value)?))
         })();
-        let Some((source, device_id)) = selection else {
+        let Some((source, device_id, gain)) = selection else {
             self.check = Some(AudioCheck {outcome:Some("unavailable"),..AudioCheck::default()});
             return;
         };
@@ -571,7 +587,7 @@ impl Live {
         self.check = Some(AudioCheck::default());
         self.phase = Phase::Starting;
         self.deadline = Some(Instant::now() + CHECK_START_TIMEOUT);
-        self.send(json!({"v":1,"type":"check_start","session":self.generation,"source":source,"device_id":device_id}), true);
+        self.send(with_input_gain(json!({"v":1,"type":"check_start","session":self.generation,"source":source,"device_id":device_id}), gain), true);
     }
 
     fn check_clear(&mut self) {
@@ -584,7 +600,7 @@ impl Live {
         self.check = None;
         self.clear_transcript();
         self.code = None;
-        let Some((source, device_id, translate)) = self.start_args(value) else {
+        let Some((source, device_id, translate, gain)) = self.start_args(value) else {
             self.code = Some("device_missing");
             return;
         };
@@ -593,15 +609,15 @@ impl Live {
         self.translate = translate;
         self.phase = Phase::Starting;
         self.deadline = Some(Instant::now() + START_TIMEOUT);
-        self.send(json!({"v":1,"type":"start","session":self.generation,"source":source,"device_id":device_id,"translate":translate}), true);
+        self.send(with_input_gain(json!({"v":1,"type":"start","session":self.generation,"source":source,"device_id":device_id,"translate":translate}), gain), true);
     }
 
-    fn start_args(&self, value: &Value) -> Option<(String, Option<String>, bool)> {
-        if !keys(value, &["source","device_id","translate","consent"], &[]) { return None; }
+    fn start_args(&self, value: &Value) -> Option<(String, Option<String>, bool, u64)> {
+        if !keys(value, &["source","device_id","translate","consent"], &["gain_db"]) { return None; }
         let source = source(&value["source"])?;
         let translate = value["translate"].as_bool()?;
         let device = self.selected_device(source, &value["device_id"])?;
-        Some((source.to_owned(), device, translate))
+        Some((source.to_owned(), device, translate, input_gain(value)?))
     }
 
     fn selected_device(&self, source: &str, value: &Value) -> Option<Option<String>> {
@@ -705,7 +721,7 @@ impl Live {
                     (Some(seq), Some(vi)) => {
                         if self.translate && self.caption.seq.is_some_and(|current| seq <= current)
                             && self.translation.seq.is_none_or(|old| seq > old) {
-                            if let Some(line) = self.transcript.iter_mut().find(|line| line.seq == seq && line.en == en && !line.vi_skipped) {
+                            if let Some(line) = self.transcript.iter_mut().find(|line| line.seq == seq && line.en == en && line.vi_skip_reason.is_none()) {
                                 line.vi = Some(vi.clone());
                                 self.transcript_version += 1;
                                 self.translation = Caption {en,vi:Some(vi),seq:Some(seq)};
@@ -716,7 +732,7 @@ impl Live {
                     (Some(seq), None) => {
                         if self.caption.seq.is_none_or(|old| seq > old) {
                             self.caption = Caption {en,vi:None,seq:Some(seq)};
-                            self.transcript.push_back(TranscriptLine {seq,en:self.caption.en.clone(),vi:None,vi_skipped:false});
+                            self.transcript.push_back(TranscriptLine {seq,en:self.caption.en.clone(),vi:None,vi_skip_reason:None});
                             if self.transcript.len() > TRANSCRIPT_MAX { self.transcript.pop_front(); }
                             self.transcript_version += 1;
                         }
@@ -727,11 +743,11 @@ impl Live {
                     _ => {}
                 }
             }
-            Message::CaptionSkip(n, en, seq)
+            Message::CaptionSkip(n, en, seq, reason)
                 if n == self.generation && self.phase == Phase::Listening && !self.checking && self.translate => {
                 if let Some(line) = self.transcript.iter_mut()
-                    .find(|line| line.seq == seq && line.en == en && line.vi.is_none() && !line.vi_skipped) {
-                    line.vi_skipped = true;
+                    .find(|line| line.seq == seq && line.en == en && line.vi.is_none() && line.vi_skip_reason.is_none()) {
+                    line.vi_skip_reason = Some(reason);
                     self.transcript_version += 1;
                 }
             }
@@ -790,7 +806,10 @@ impl Live {
         if requested.is_some_and(|seen| seen != self.transcript_version) {
             state["transcript"] = json!(self.transcript.iter().map(|line| {
                 let mut row = json!({"seq":line.seq,"en":line.en,"vi":line.vi});
-                if line.vi_skipped { row["vi_skipped"] = json!(true); }
+                if let Some(reason) = line.vi_skip_reason {
+                    row["vi_skipped"] = json!(true);
+                    row["vi_skip_reason"] = json!(reason);
+                }
                 row
             }).collect::<Vec<_>>());
         }
@@ -810,6 +829,12 @@ mod tests {
         assert!(parse(br#"{"v":1,"type":"status","session":1,"state":"started","url":"https://example.com"}"#).is_none());
         assert!(parse(br#"{"v":1,"type":"error","session":1,"code":"arbitrary"}"#).is_none());
         assert!(parse(br#"{"v":1,"type":"caption","session":1,"en":"x","vi":null}"#).is_some());
+        assert!(matches!(parse(br#"{"v":1,"type":"caption_skip","session":1,"en":"x","seq":1}"#), Some(Message::CaptionSkip(1, _, 1, "length"))));
+        assert!(matches!(parse(br#"{"v":1,"type":"caption_skip","session":1,"en":"x","seq":1,"reason":"evicted"}"#), Some(Message::CaptionSkip(1, _, 1, "evicted"))));
+        for reason in [r#"null"#, r#"true"#, r#"7"#, r#""other""#] {
+            let line = format!(r#"{{"v":1,"type":"caption_skip","session":1,"en":"x","seq":1,"reason":{reason}}}"#);
+            assert!(parse(line.as_bytes()).is_none());
+        }
     }
 
     #[test]
@@ -866,10 +891,10 @@ mod tests {
     fn truncated_vietnamese_marks_only_the_matching_row_and_recovers() {
         let mut live = Live { generation: 4, phase: Phase::Listening, translate: true, ..Live::default() };
         live.event(Message::Caption(4, "long".into(), None, Some(1))).unwrap();
-        let skip = |n, en: &str| Message::CaptionSkip(n, en.into(), 1);
+        let skip = |n, en: &str| Message::CaptionSkip(n, en.into(), 1, "length");
         live.event(skip(3, "long")).unwrap();
         live.event(skip(4, "wrong")).unwrap();
-        assert!(!live.transcript[0].vi_skipped);
+        assert!(live.transcript[0].vi_skip_reason.is_none());
         live.event(parse(br#"{"v":1,"type":"caption_skip","session":4,"en":"long","seq":1}"#).unwrap()).unwrap();
         let version = live.transcript_version;
         live.event(skip(4, "long")).unwrap();
@@ -882,6 +907,18 @@ mod tests {
         assert_eq!(live.transcript[1].vi.as_deref(), Some("ngắn"));
         assert!(live.translate);
         assert!(parse(br#"{"v":1,"type":"caption_skip","session":4,"en":"long","seq":0}"#).is_none());
+    }
+
+    #[test]
+    fn evicted_skip_does_not_block_older_in_flight_translation() {
+        let mut live = Live { generation: 8, phase: Phase::Listening, translate: true, ..Live::default() };
+        live.event(Message::Caption(8, "first".into(), None, Some(1))).unwrap();
+        live.event(Message::Caption(8, "second".into(), None, Some(2))).unwrap();
+        live.event(Message::CaptionSkip(8, "second".into(), 2, "evicted")).unwrap();
+        live.event(Message::Caption(8, "first".into(), Some("một".into()), Some(1))).unwrap();
+        assert_eq!(live.transcript[0].vi.as_deref(), Some("một"));
+        assert_eq!(live.transcript[1].vi_skip_reason, Some("evicted"));
+        assert_eq!(live.call("live_state", &json!({"transcript_since":0}))["transcript"][1]["vi_skip_reason"], "evicted");
     }
 
     #[test]
@@ -981,6 +1018,26 @@ mod tests {
         live.check_clear();
         live.event(Message::CheckSample(10,"late check result".into())).unwrap();
         assert!(live.check.is_none());
+    }
+
+    #[test]
+    fn gain_is_opt_in_validated_and_does_not_hide_a_weak_sample() {
+        let live = Live::default();
+        let mut args = json!({"source":"playback","device_id":null,"translate":true,"consent":false});
+        assert_eq!(live.start_args(&args).unwrap().3, 0);
+        for valid in [0, 6, 12, 18, 24] {
+            args["gain_db"] = json!(valid);
+            assert_eq!(live.start_args(&args).unwrap().3, valid);
+            assert_eq!(with_input_gain(json!({"type":"start"}), valid).get("gain_db").is_some(), valid != 0);
+        }
+        for invalid in [json!(-6), json!(5), json!(30), json!(6.0), json!("6"), json!(null)] {
+            args["gain_db"] = invalid;
+            assert!(live.start_args(&args).is_none());
+        }
+        let mut check = AudioCheck {sample:Some("recognized after boost".into()), ..AudioCheck::default()};
+        check.finish();
+        assert_eq!(check.outcome, Some("weak_sample"));
+        assert_eq!(check.sample.as_deref(), Some("recognized after boost"));
     }
 
     #[test]

@@ -1,12 +1,12 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-sealed class CheckSession(long id, string source, string? deviceId, WindowsModelPaths.Pin packageRoot)
+sealed class CheckSession(long id, string source, string? deviceId, int gainDb, WindowsModelPaths.Pin packageRoot)
 {
     const int SampleAfterMs = 2_400, SampleSeconds = 3;
+    readonly float gain = AudioInput.Multiplier(gainDb);
     readonly CancellationTokenSource cancel = new(), cancelSample = new();
     readonly TaskCompletionSource live = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource<Outcome> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -14,7 +14,7 @@ sealed class CheckSession(long id, string source, string? deviceId, WindowsModel
     readonly TaskCompletionSource safeToReport = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Task? sampleWork;
     float[]? samples;
-    int collected, sampleRate, level, signal, captureClosing;
+    int collected, sampleRate, level, signal, sampleSignal, captureClosing;
     bool acceptSamples = true;
     long firstCapture, nativeStartInvoked, latestPacket;
     internal long Id => id;
@@ -149,33 +149,25 @@ sealed class CheckSession(long id, string source, string? deviceId, WindowsModel
         if (frames <= 0 || frames > sampleRate) return;
         // This lock is only for a fixed memory copy or sample ownership, never
         // inference, device calls, UI or protocol output.
-        double energy = 0;
+        double energy = 0, boostedEnergy = 0;
         lock (samplesLock)
         {
-            for (int i = 0, pos = 0; i < frames; i++)
+            int stride = width * channels;
+            for (int i = 0; i < frames; i++)
             {
-                double mono = 0;
-                for (int c = 0; c < channels; c++, pos += width)
-                {
-                    var bytes = input.Slice(pos, width);
-                    float n = floating ? BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes)) :
-                        width switch {
-                            2 => BinaryPrimitives.ReadInt16LittleEndian(bytes) / 32768f,
-                            3 => (bytes[0] | bytes[1] << 8 | (sbyte)bytes[2] << 16) / 8388608f,
-                            _ => BinaryPrimitives.ReadInt32LittleEndian(bytes) / 2147483648f
-                        };
-                    if (float.IsFinite(n))
-                    {
-                        double finite = Math.Clamp(n, -1f, 1f);
-                        energy += finite * finite;
-                        mono += finite;
-                    }
-                }
+                float mono = AudioInput.ReadMono(input.Slice(i * stride, stride), width, floating);
+                energy += (double)mono * mono;
                 if (acceptSamples && samples is not null && collected < samples.Length)
-                    samples[collected++] = (float)(mono / channels);
+                {
+                    float boosted = AudioInput.Boost(mono, gain);
+                    samples[collected++] = boosted;
+                    boostedEnergy += (double)boosted * boosted;
+                }
             }
+            if (CheckTiming.Meter(boostedEnergy, frames) >= 17) Interlocked.Exchange(ref sampleSignal, 1);
         }
-        int value = CheckTiming.Meter(energy, frames, channels);
+        // Diagnose low input before gain; the optional ASR sample uses the same gain as live.
+        int value = CheckTiming.Meter(energy, frames);
         Interlocked.Exchange(ref latestPacket, Stopwatch.GetTimestamp());
         Volatile.Write(ref level, value);
         if (value >= 17) Interlocked.Exchange(ref signal, 1);
@@ -220,7 +212,7 @@ sealed class CheckSession(long id, string source, string? deviceId, WindowsModel
             reportedModel = true;
             while (Stopwatch.GetElapsedTime(firstCapture).TotalMilliseconds < SampleAfterMs && CanReport)
                 await Task.Delay(50, cancelSample.Token);
-            if (!CanReport || Volatile.Read(ref signal) == 0) return;
+            if (!CanReport || Volatile.Read(ref sampleSignal) == 0) return;
             audio = TakeSamples();
             if (audio is null) return;
             using var stream = model.CreateStream();

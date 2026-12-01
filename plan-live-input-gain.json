@@ -1,0 +1,14 @@
+{
+  "goal": "Make Live Translate's Audio Check explain weak recognizer input and allow bounded, local gain per audio source.",
+  "baseline": "62383d96cc61e540671839ebe352a0a858b715c4",
+  "behavior": [
+    "Display the level of downmixed mono before gain, not energy across the original channels.",
+    "Use the same mono conversion and selected gain for the optional English audio check and Live Translate.",
+    "Use 0 dB by default; store separate opt-in settings for microphone and system playback. Limit gain to 0, 6, 12, 18 or 24 dB and clamp the samples.",
+    "Do not change Windows endpoint volume, the downmix policy, ASR model or privacy boundaries."
+  ],
+  "validation": {
+    "automated": "Check synthetic polarity and quiet-input vectors, invalid gains, source switching, wire payload, native deadline, Windows build and packaged smoke.",
+    "physical_windows": "Pending dedicated Realtek microphone and playback calibration and an uninterrupted 60-minute soak. Previous Linux benchmark is not physical-device validation."
+  }
+}

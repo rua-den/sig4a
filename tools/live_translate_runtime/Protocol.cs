@@ -6,7 +6,7 @@ static class Protocol
     internal const int LineLimit = 16_384;
     internal const long SessionLimit = 9_007_199_254_740_991L;
     internal static readonly JsonSerializerOptions Serialization = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    internal record Command(string Type, long Session = 0, string? Source = null, string? Device = null, bool Translate = false);
+    internal record Command(string Type, long Session = 0, string? Source = null, string? Device = null, bool Translate = false, int GainDb = 0);
     internal static string NormalizeAsr(string text)
     {
         text = text.Trim();
@@ -39,7 +39,7 @@ static class Protocol
         if (json.RootElement.ValueKind != JsonValueKind.Object) throw new FormatException();
         var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var field in json.RootElement.EnumerateObject())
-            if (!fields.TryAdd(field.Name, field.Value) || fields.Count > 6) throw new FormatException();
+            if (!fields.TryAdd(field.Name, field.Value) || fields.Count > 7) throw new FormatException();
         if (!fields.TryGetValue("v", out var version) || version.ValueKind != JsonValueKind.Number ||
             !version.TryGetInt32(out var v) || v != 1 || !fields.TryGetValue("type", out var kind) ||
             kind.ValueKind != JsonValueKind.String) throw new FormatException();
@@ -49,6 +49,10 @@ static class Protocol
             id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var session) ||
             session is < 1 or > SessionLimit) throw new FormatException();
         if ((type is "stop" or "check_stop") && fields.Count == 3) return new(type, session);
+        int gainDb = 0;
+        if (fields.Remove("gain_db", out var gain) &&
+            (type is not ("start" or "check_start") || gain.ValueKind != JsonValueKind.Number ||
+             !gain.TryGetInt32(out gainDb) || !AudioInput.ValidGain(gainDb))) throw new FormatException();
         bool translate = false;
         if (type == "start")
         {
@@ -65,7 +69,7 @@ static class Protocol
         if (device is null && (selected.ValueKind != JsonValueKind.Null || source == "mic") ||
             device is not null && (device.Length is < 1 or > 512 || device.Any(char.IsControl)))
             throw new FormatException();
-        return new(type, session, source, device, translate);
+        return new(type, session, source, device, translate, gainDb);
     }
 
     internal sealed class BoundedReader(Stream input)
