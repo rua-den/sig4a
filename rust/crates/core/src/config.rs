@@ -189,6 +189,20 @@ pub fn load_config(paths: &Paths, home: &Path) -> Config {
             .map(Profile::to_value)
             .collect();
         cfg.insert("profiles".into(), Value::Array(det));
+    } else if get_bool(&cfg, "auto_detect_profiles", true) {
+        // Profiles added after the config was first saved: append any detected one not already listed.
+        let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        let known: Vec<String> = profiles(&cfg).iter().map(|p| norm(&p.path)).collect();
+        let new: Vec<Value> = detect_profiles(home)
+            .iter()
+            .filter(|p| !known.contains(&norm(&p.path)))
+            .map(Profile::to_value)
+            .collect();
+        if !new.is_empty() {
+            if let Some(Value::Array(a)) = cfg.get_mut("profiles") {
+                a.extend(new);
+            }
+        }
     }
     let iv = cfg.get("interval_sec").and_then(py_int).unwrap_or(180);
     cfg.insert("interval_sec".into(), Value::from(iv.max(MIN_INTERVAL)));

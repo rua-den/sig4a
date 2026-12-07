@@ -103,6 +103,27 @@ fn load_missing_file_gives_defaults_and_detection() {
 }
 
 #[test]
+fn new_profile_dirs_are_appended_to_a_saved_profile_list() {
+    let (t, p) = sandbox();
+    let home = t.path().join("home");
+    for n in ["a", "b"] {
+        let d = home.join("claude-profiles").join(n);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join(".credentials.json"), "{}").unwrap();
+    }
+    let a = home.join("claude-profiles").join("a");
+    fs::write(
+        &p.config,
+        json!({"profiles": [{"name": "mine", "path": a.to_string_lossy().to_uppercase()}]}).to_string(),
+    )
+    .unwrap();
+    let names: Vec<_> = profiles(&load_config(&p, &home)).into_iter().map(|x| x.name).collect();
+    assert_eq!(names, ["mine", "b"]);
+    fs::write(&p.config, json!({"auto_detect_profiles": false, "profiles": [{"name": "mine", "path": "C:\\x"}]}).to_string()).unwrap();
+    assert_eq!(profiles(&load_config(&p, &home)).len(), 1);
+}
+
+#[test]
 fn explicit_cleaner_roots_survive_the_empty_default_migration() {
     let (t, paths) = sandbox();
     let home = t.path().join("home");

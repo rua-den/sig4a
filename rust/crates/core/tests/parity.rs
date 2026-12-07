@@ -348,7 +348,21 @@ fn load_config_parity() {
                 && got.contains_key("profiles");
             r.check(ok, i, &c["expected"], got_v);
         } else {
-            let exp = with_home(&c["expected"], &home);
+            let mut exp = with_home(&c["expected"], &home);
+            // Deliberate departure: detected profiles missing from a saved, non-empty list are appended.
+            if let Some(Value::Array(list)) = exp.get_mut("profiles") {
+                if !list.is_empty() {
+                    let known: Vec<String> = list
+                        .iter()
+                        .filter_map(|p| p.get("path")?.as_str().map(|s| s.to_lowercase()))
+                        .collect();
+                    for p in cu_core::config::detect_profiles(&home) {
+                        if !known.contains(&p.path.to_lowercase()) {
+                            list.push(p.to_value());
+                        }
+                    }
+                }
+            }
             r.check(json_eq(&got_v, &exp), i, &exp, got_v);
         }
     }
