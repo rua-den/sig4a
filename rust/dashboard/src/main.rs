@@ -437,6 +437,11 @@ impl App {
             "cleaner_status" => c.cleaner_status(),
             "cleaner_dups_scan" => c.cleaner_dups_scan(Some(a.first().unwrap_or(&Value::Null))),
             "cleaner_dups_status" => c.cleaner_dups_status(),
+            "cleaner_tree_scan" => c.cleaner_tree_scan(a.first()),
+            "cleaner_tree_cancel" => c.cleaner_tree_cancel(),
+            "cleaner_tree_status" => c.cleaner_tree_status(),
+            "cleaner_tree_children" => c.cleaner_tree_children(a.first().and_then(Value::as_u64)),
+            "cleaner_tree_open" => c.cleaner_tree_open(a.first().and_then(Value::as_u64).unwrap_or(u64::MAX)),
             "cleaner_cancel_review" => c.cleaner_cancel_review(a.first().and_then(Value::as_str).unwrap_or("")),
             "cleaner_review" | "cleaner_clean" => {
                 let ids: &[Value] = a

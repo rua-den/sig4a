@@ -8,8 +8,17 @@
 - Removed the Tencent HY-MT install and runtime path and the managed LiquidAI LFM preset and launcher. Migrate former built-in selections to Gemma while preserving unrelated manually selected configurations. Existing Ollama downloads are managed separately from Sig4a.
 - Release build, dashboard WebView2 tests, tray unit tests, helper setup/protocol/packaging checks, synthetic Sherpa inference, and the local Gemma regression passed. The local dashboard unit run excluded the test that binds a wildcard listener to avoid a Firewall prompt. No Public Firewall exception was added. The Windows binaries and measurement tools were local artifacts.
 
+## Disk size analysis · 2026-12-08
+
+- Added a read-only "Phân tích dung lượng" tab under Dọn ổ: `rust/crates/cleaner/src/tree.rs` (parallel scan), `cleaner_tree_*` in `rust/dashboard/src/api.rs` and `main.rs`, UI in `ui.html`. It uses its own root input, not `cleaner_roots`, and applies no forbidden list because nothing can be deleted from it.
+- Verified: `cu-cleaner` tests (76) and dashboard unit tests (90) pass; `ui.html` scripts pass `node --check`. A release-build scan of `D:\src` took 57 s for 135.7 GB, 1.3 M files and 196 K directories.
+- Not verified: the new tab in a real WebView2 window (the WebView2 suites were not run), scans of a whole drive, and timing on `C:\`.
+- Not built: deleting from the tree. Proposed, awaiting approval: Recycle Bin only, hard-blocked system and app paths, two-step confirmation, re-validation right before deleting.
+- The scanner covers only five artefact kinds (`bin`, `obj`, `.vs`, `node_modules`, `TestResults`), so it never reports caches, temp, models or databases. The new tab is for finding those.
+- Plan files moved from the repo root to `docs/plans/`. The renames are staged, nothing is committed.
+
 ## Next work
 
 1. Measure English recognition errors against a held-out, annotated set of clips. Separate ASR mistakes from translation mistakes, and test physical microphone and playback devices separately.
-2. Measure cold and warm end-to-end latency against manually annotated speech-end timestamps. Record skipped captions and accuracy alongside the latency. Keep the broader acceptance gates in `plan-live-translate.json` open until tested.
+2. Measure cold and warm end-to-end latency against manually annotated speech-end timestamps. Record skipped captions and accuracy alongside the latency. Keep the broader acceptance gates in `docs/plans/plan-live-translate.json` open until tested.
 3. Review the verified WinTrust signer lookup against the Rust trust helper and add a regression for Ollama disconnects while Live is running.

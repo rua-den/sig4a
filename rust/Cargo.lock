@@ -354,7 +354,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "claude-usage"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "cu-core",
  "serde_json",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "claude-usage-dashboard"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "cu-cleaner",
  "cu-core",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "cu-cleaner"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "cu-core"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "chrono",
  "serde_json",

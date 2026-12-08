@@ -118,6 +118,13 @@ textarea:focus{outline:0;border-color:var(--accent)}
 .cbar .track{height:7px;background:#2b2b2b;border-radius:2px;overflow:hidden}
 @media (max-width:640px){.charts{grid-template-columns:1fr;gap:0}.chart{max-height:90px}.charts .box{padding:2px 8px}.cbar{font-size:11px;line-height:1.25}#clean{gap:0 10px}#croots{height:40px}#dlist{max-height:190px}.dgrp{padding:1px 0}main{padding:4px 10px}.box{padding:3px 10px}.set{gap:3px 10px}.sep{display:none}}
 .clean-wide{grid-column:1/-1!important;min-width:0}
+#ttree{max-height:340px;overflow-y:auto}#ttree:empty{display:none}
+.trow{display:grid;grid-template-columns:22px minmax(0,1fr) 90px 72px 50px 76px auto;gap:6px;align-items:center;min-width:0;padding:2px 0;border-bottom:1px solid var(--line);font-size:12px}
+.trow .tn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;user-select:text}
+.trow .tt{background:none;border:0;color:var(--fg);cursor:pointer;padding:0;font-size:12px}.trow .tt:disabled{color:var(--dim);cursor:default}
+.trow .track{height:7px;background:#2b2b2b;border-radius:2px;overflow:hidden}.trow .track i{display:block;height:7px;border-radius:2px;background:var(--c,var(--accent))}
+.trow b{color:var(--dim);font-weight:500;text-align:right;white-space:nowrap}.trow .tp,.trow .tf{color:var(--dim);text-align:right;white-space:nowrap}
+.trow.tmore{color:var(--dim)}#tbiglist .trow{grid-template-columns:minmax(0,1fr) 80px}
 .clean-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
 #clean-saved-roots,#clean-review-paths{padding-left:18px;margin:4px 0;overflow-wrap:anywhere;user-select:text}
 #clean-review h3,#clean-review p{margin:6px 0}
@@ -336,6 +343,7 @@ textarea:focus{outline:0;border-color:var(--accent)}
    <nav class="clean-wide clean-actions" aria-label="Chế độ dọn ổ">
     <button class="b" id="clean-view-artifacts" aria-pressed="true" onclick="cleanView('artifacts')">Artefact có thể dọn</button>
     <button class="b" id="clean-view-dups" aria-pressed="false" onclick="cleanView('dups')">File trùng (chỉ đọc)</button>
+    <button class="b" id="clean-view-tree" aria-pressed="false" onclick="cleanView('tree')">Phân tích dung lượng (chỉ đọc)</button>
    </nav>
    <section id="clean-artifacts" class="clean-wide" aria-label="Kiểm tra artefact trước khi dọn">
     <div class="clean-actions"><button class="b p" id="cscan" onclick="scanClean()">Quét artefact</button><span id="cstatus" role="status">Chưa quét</span></div>
@@ -362,6 +370,13 @@ textarea:focus{outline:0;border-color:var(--accent)}
     <p id="drootwarn" class="hint" hidden>⚠ Quét gốc ổ có thể chậm và kết quả có thể bị cắt.</p>
     <div class="clean-actions"><button class="b p" id="dscan" onclick="scanDups()">Tìm file trùng</button><span id="dstatus" role="status">Chưa quét</span></div>
     <p id="dups-scope" class="hint"></p><div id="dlist"></div>
+   </section>
+   <section id="clean-tree" class="clean-wide" aria-label="Phân tích dung lượng chỉ đọc" hidden>
+    <p>Phân tích dung lượng · chỉ xem, không xoá. Kích thước là dung lượng file (như cột Size của Explorer); junction và symlink không được đi theo.</p>
+    <label class="clean-wide">Thư mục cần phân tích (mỗi dòng một đường dẫn, ví dụ C:\ hoặc D:\)<textarea id="troots" rows="2" spellcheck="false" placeholder="Nhập đường dẫn thư mục hoặc ổ"></textarea></label>
+    <div class="clean-actions"><button class="b p" id="tscan" onclick="scanTree()">Phân tích</button><button class="b" id="tcancel" onclick="cancelTree()" hidden>Dừng</button><span id="tstatus" role="status">Chưa quét</span></div>
+    <div id="ttree" role="tree" aria-label="Cây dung lượng"></div>
+    <details id="tbig" hidden><summary>File nặng nhất</summary><div id="tbiglist"></div></details>
    </section>
   </div>
   <div class="row"><button class="b p" id="settings-save" onclick="save()">Lưu cài đặt</button></div>
@@ -652,7 +667,8 @@ function cancelCleanReview(focus=false){
 }
 function cleanView(view){
  if(view!==cleanTab)cancelCleanReview();
- cleanTab=view;$('clean-artifacts').hidden=view!=='artifacts';$('clean-dups').hidden=view!=='dups';
+ cleanTab=view;$('clean-artifacts').hidden=view!=='artifacts';$('clean-dups').hidden=view!=='dups';$('clean-tree').hidden=view!=='tree';
+ $('clean-view-tree').setAttribute('aria-pressed',String(view==='tree'));
  $('clean-view-artifacts').setAttribute('aria-pressed',String(view==='artifacts'));
  $('clean-view-dups').setAttribute('aria-pressed',String(view==='dups'));
  syncCleanControls();fit(true);
@@ -725,6 +741,60 @@ async function scanDups(){
  try{const r=await api.cleaner_dups_scan(cleanConfig);if(r?.ok||r?.error==='đang chạy'){applyDups(await api.cleaner_dups_status());startDupsPoll()}else toast(r?.error||'Không tìm được file trùng.')}
  catch(e){toast('Không tìm được file trùng.')}finally{dupsScanStarting=false;syncCleanControls()}
 }
+let treeTimer=null,treePolling=false,treePhase='',treeStarting=false;
+function stopTreePoll(){if(treeTimer){clearInterval(treeTimer);treeTimer=null}}
+function startTreePoll(){if(treeTimer)return;treeTimer=setInterval(async()=>{if(treePolling)return;treePolling=true;
+ try{const s=await api.cleaner_tree_status();applyTree(s);if(s&&s.phase!=='scanning')stopTreePoll()}catch(e){}finally{treePolling=false}},400)}
+function treeRow(r,depth){
+ const open=r.kind==='dir'?`<button class="b" data-act="open" aria-label="Mở ${esc(r.name)} trong Explorer">Mở</button>`:'<span></span>';
+ const tog=r.has_children?`<button class="tt" data-act="toggle" aria-expanded="false" aria-label="Bung ${esc(r.name)}">▸</button>`:'<span class="tt">·</span>';
+ return `<div class="trow" role="treeitem" data-depth="${depth}" data-id="${r.id==null?'':+r.id}" style="margin-left:${depth*16}px">${tog}<span class="tn" title="${esc(r.name)}">${esc(r.name)}</span>`+
+  `<span class="track"><i style="width:${Math.max(0,Math.min(100,r.pct||0)).toFixed(1)}%;--c:${r.kind==='files'?'var(--warn)':'var(--accent)'}"></i></span>`+
+  `<b title="${r.size} B">${fmtSize(r.size)}</b><span class="tp">${(r.pct||0).toFixed(1)}%</span><span class="tf">${r.files} file</span>${open}</div>`}
+function treeRowsHtml(res,depth){
+ const rows=(res.rows||[]).map(r=>treeRow(r,depth)).join('');
+ const more=res.hidden>0?`<div class="trow tmore" style="margin-left:${depth*16}px"><span></span><span class="tn">… và ${res.hidden} mục nhỏ hơn</span><span></span><b>${fmtSize(res.hidden_bytes)}</b><span></span><span></span><span></span></div>`:'';
+ return rows+more}
+async function loadTreeRoots(){
+ const res=await api.cleaner_tree_children(null);
+ if(res?.ok){$('ttree').innerHTML=treeRowsHtml(res,0)||'<p>Không có dữ liệu.</p>';fit(true)}}
+async function toggleTreeRow(row){
+ const btn=row.querySelector('[data-act="toggle"]');if(!btn)return;
+ const depth=+row.dataset.depth;
+ if(btn.getAttribute('aria-expanded')==='true'){
+  let n=row.nextElementSibling;while(n&&+n.dataset.depth>depth){const x=n.nextElementSibling;n.remove();n=x}
+  btn.setAttribute('aria-expanded','false');btn.textContent='▸';fit(true);return}
+ btn.disabled=true;
+ try{const res=await api.cleaner_tree_children(+row.dataset.id);
+  if(res?.ok&&row.isConnected){row.insertAdjacentHTML('afterend',treeRowsHtml(res,depth+1));btn.setAttribute('aria-expanded','true');btn.textContent='▾';fit(true)}
+  else if(!res?.ok)toast(res?.error||'Không đọc được thư mục.')}
+ catch(e){toast('Không đọc được thư mục.')}finally{btn.disabled=false}}
+document.addEventListener('click',async ev=>{
+ const el=ev.target.closest?.('#ttree [data-act]');if(!el)return;
+ const row=el.closest('.trow');if(!row)return;
+ if(el.dataset.act==='toggle')toggleTreeRow(row);
+ else if(el.dataset.act==='open'){try{const r=await api.cleaner_tree_open(+row.dataset.id);if(!r?.ok)toast(r?.error||'Không mở được thư mục.')}catch(e){toast('Không mở được thư mục.')}}});
+function applyTree(s){
+ if(!s)return;
+ const prev=treePhase;treePhase=s.phase;const run=s.phase==='scanning';
+ setText('tscan',run?'Đang quét…':'Phân tích');$('tscan').disabled=run||treeStarting;$('tcancel').hidden=!run;
+ const errs=(s.errors||[]).filter(Boolean),sec=(s.elapsed_ms/1000).toFixed(1);
+ setText('tstatus',run?`Đang quét… ${s.dirs} thư mục · ${s.files} file · ${fmtSize(s.bytes)} · ${sec}s`:
+  s.phase==='done'?`${s.cancelled?'⚠ Đã dừng, kết quả chưa đầy đủ':s.truncated?'⚠ Quá nhiều thư mục, kết quả chưa đầy đủ':'Xong'} · tổng ${fmtSize(s.total)} · ${s.dirs} thư mục · ${s.files} file · bỏ qua ${s.skipped} · ${sec}s`+(errs.length?' · lỗi: '+errs.slice(0,3).join('; ')+(errs.length>3?` (+${errs.length-3})`:''):''):'Chưa quét');
+ if(prev==='scanning'&&s.phase==='done'){
+  loadTreeRoots().catch(()=>{});
+  const big=s.top_files||[];$('tbig').hidden=!big.length;
+  $('tbiglist').innerHTML=big.map(f=>`<div class="trow"><span class="tn" title="${esc(f.path)}">${esc(f.path)}</span><b title="${f.size} B">${fmtSize(f.size)}</b></div>`).join('')}}
+async function scanTree(){
+ if($('tscan').disabled)return;
+ const roots=$('troots').value.split('\n').map(p=>p.trim()).filter(Boolean);
+ if(!roots.length){toast('Nhập thư mục cần phân tích.');return}
+ treeStarting=true;$('tscan').disabled=true;
+ try{const r=await api.cleaner_tree_scan(roots);
+  if(r?.ok||r?.error==='đang chạy'){$('ttree').innerHTML='';$('tbig').hidden=true;treePhase='scanning';applyTree(await api.cleaner_tree_status());startTreePoll()}
+  else toast(r?.error||'Không phân tích được.')}
+ catch(e){toast('Không phân tích được.')}finally{treeStarting=false;if(treePhase!=='scanning')$('tscan').disabled=false}}
+async function cancelTree(){try{await api.cleaner_tree_cancel()}catch(e){}}
 async function scanClean(){
  if($('cscan').disabled)return;
  cancelCleanReview();
@@ -1859,7 +1929,7 @@ function tab(t){
  if(t==='quick-check-settings'){renderQuickSaved();openQc();}
  if(t==='shortcuts')void loadShortcutStatus();
  if(t==='hooks')void hookStatus().catch(()=>{});
- if(t==='clean'){const epoch=cleanEpoch;api.cleaner_status().then(s=>{if(epoch!==cleanEpoch)return;applyClean(s);if(s&&(s.phase==='scanning'||s.phase==='cleaning'))startCleanPoll()}).catch(()=>{});api.cleaner_dups_status().then(s=>{applyDups(s);if(s&&s.phase==='scanning')startDupsPoll()}).catch(()=>{})}
+ if(t==='clean'){const epoch=cleanEpoch;api.cleaner_status().then(s=>{if(epoch!==cleanEpoch)return;applyClean(s);if(s&&(s.phase==='scanning'||s.phase==='cleaning'))startCleanPoll()}).catch(()=>{});api.cleaner_dups_status().then(s=>{applyDups(s);if(s&&s.phase==='scanning')startDupsPoll()}).catch(()=>{});api.cleaner_tree_status().then(s=>{if(s&&s.phase!=='idle'){treePhase=s.phase==='done'&&!$('ttree').childElementCount?'scanning':s.phase;applyTree(s);if(s.phase==='scanning')startTreePoll()}}).catch(()=>{})}
  else {cancelCleanReview();stopCleanPoll();stopDupsPoll()}
  fit(true)
 }

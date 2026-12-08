@@ -10,6 +10,7 @@ use cu_cleaner::{
     DupsReport, FileJournal, Manifest, Mode, RealFs, ScanOptions, DEFAULT_MAX_BYTES_HASH,
     DEFAULT_MAX_FILES, PHASE_CLEANING,
 };
+use cu_cleaner::{scan_tree, Tree, TreeOptions, TreeProgress, DEFAULT_TREE_MAX_DIRS};
 use cu_core::cache::load_cache;
 use cu_core::config::{self, Config};
 use cu_core::fmt::effective_interval;
@@ -23,6 +24,7 @@ use harper_core::linting::{LintGroup, Linter};
 use harper_core::spell::FstDictionary;
 use std::fs;
 use std::path::{Component, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -594,6 +596,36 @@ impl Default for DupsState {
     }
 }
 
+/// Trạng thái RAM của phần phân tích dung lượng (kiểu TreeSize). Chỉ đọc: không có đường xoá nào
+/// đi qua đây. Dùng lại `DupsPhase` vì vòng đời giống nhau (idle → scanning → done).
+#[derive(Debug)]
+pub struct TreeState {
+    pub phase: DupsPhase,
+    pub roots: Vec<String>,
+    pub tree: Option<Arc<Tree>>,
+    pub progress: Arc<TreeProgress>,
+    pub errors: Vec<String>,
+    pub started_at: u64,
+    pub elapsed_ms: u64,
+}
+
+impl Default for TreeState {
+    fn default() -> Self {
+        Self {
+            phase: DupsPhase::Idle,
+            roots: Vec::new(),
+            tree: None,
+            progress: Arc::new(TreeProgress::default()),
+            errors: Vec::new(),
+            started_at: 0,
+            elapsed_ms: 0,
+        }
+    }
+}
+
+/// Tối đa số dòng con trả về cho một thư mục; phần còn lại gộp thành một dòng tổng.
+const TREE_MAX_ROWS: usize = 300;
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -636,6 +668,8 @@ pub struct Core {
     pub cleaner: Arc<Mutex<CleanerState>>,
     /// Trạng thái tìm file trùng (chỉ phát hiện, không bao giờ xoá).
     pub dups: Arc<Mutex<DupsState>>,
+    /// Trạng thái phân tích dung lượng (chỉ đọc, không bao giờ xoá).
+    pub tree: Arc<Mutex<TreeState>>,
 }
 
 impl Core {
@@ -656,6 +690,7 @@ impl Core {
                 ..CleanerState::default()
             })),
             dups: Arc::new(Mutex::new(DupsState::default())),
+            tree: Arc::new(Mutex::new(TreeState::default())),
         }
     }
 
@@ -1230,6 +1265,195 @@ impl Core {
             "truncated": truncated,
             "elapsed_ms": now_millis().saturating_sub(st.started_at),
         })
+    }
+    /// Bắt đầu quét dung lượng nền. Chỉ đọc; root do người dùng nhập, được crate `cleaner` kiểm tra
+    /// (tuyệt đối, không UNC, không reparse, không ổ rời). Không dùng `forbidden` vì không có xoá.
+    pub fn cleaner_tree_scan(&self, roots: Option<&Value>) -> Value {
+        let roots: Vec<PathBuf> = roots
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if roots.is_empty() {
+            return json!({"ok": false, "error": "Chưa nhập thư mục cần phân tích"});
+        }
+        let progress = Arc::new(TreeProgress::default());
+        {
+            let mut st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+            if st.phase == DupsPhase::Scanning {
+                return json!({"ok": false, "error": "đang chạy"});
+            }
+            st.phase = DupsPhase::Scanning;
+            st.roots = roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
+            st.tree = None;
+            st.errors.clear();
+            st.progress = Arc::clone(&progress);
+            st.started_at = now_millis();
+            st.elapsed_ms = 0;
+        }
+        let opts = TreeOptions {
+            roots,
+            max_dirs: DEFAULT_TREE_MAX_DIRS,
+            threads: std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8),
+        };
+        let state = Arc::clone(&self.tree);
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                scan_tree(&opts, &RealFs, &progress)
+            }));
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            st.elapsed_ms = now_millis().saturating_sub(st.started_at);
+            match result {
+                Ok(tree) => {
+                    st.tree = Some(Arc::new(tree));
+                    st.phase = DupsPhase::Done;
+                }
+                Err(_) => {
+                    st.phase = DupsPhase::Idle;
+                    st.errors.push("phân tích dung lượng bị lỗi".into());
+                }
+            }
+        });
+        json!({"ok": true})
+    }
+
+    /// Yêu cầu dừng lần quét dung lượng đang chạy; kết quả dở dang vẫn xem được.
+    pub fn cleaner_tree_cancel(&self) -> Value {
+        let st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+        st.progress.cancel.store(true, Ordering::Relaxed);
+        json!({"ok": true})
+    }
+
+    /// Chỉ đọc `Arc<Mutex<_>>` và bộ đếm nguyên tử — rẻ để poll.
+    pub fn cleaner_tree_status(&self) -> Value {
+        let st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+        let p = &st.progress;
+        let elapsed = if st.phase == DupsPhase::Scanning {
+            now_millis().saturating_sub(st.started_at)
+        } else {
+            st.elapsed_ms
+        };
+        let mut errors = st.errors.clone();
+        let (total, skipped, truncated, cancelled, top) = match &st.tree {
+            Some(t) => {
+                errors.extend(t.errors.iter().cloned());
+                (
+                    t.total(),
+                    t.skipped,
+                    t.truncated,
+                    t.cancelled,
+                    t.top_files
+                        .iter()
+                        .map(|f| json!({"path": f.path, "size": f.size}))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            None => (0, 0, false, false, Vec::new()),
+        };
+        json!({
+            "phase": st.phase.as_str(),
+            "roots": &st.roots,
+            "dirs": p.dirs.load(Ordering::Relaxed),
+            "files": p.files.load(Ordering::Relaxed),
+            "bytes": p.bytes.load(Ordering::Relaxed),
+            "total": total,
+            "skipped": skipped,
+            "truncated": truncated,
+            "cancelled": cancelled,
+            "top_files": top,
+            "errors": errors,
+            "elapsed_ms": elapsed,
+        })
+    }
+
+    /// Các dòng con của một thư mục (hoặc các root khi `id` là null), nặng nhất trước.
+    pub fn cleaner_tree_children(&self, id: Option<u64>) -> Value {
+        let tree = {
+            let st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+            st.tree.clone()
+        };
+        let Some(tree) = tree else {
+            return json!({"ok": false, "error": "Chưa có kết quả phân tích"});
+        };
+        let parent = match id {
+            Some(i) => match u32::try_from(i).ok().filter(|&i| (i as usize) < tree.nodes.len()) {
+                Some(i) => Some(i),
+                None => return json!({"ok": false, "error": "Mục không tồn tại"}),
+            },
+            None => None,
+        };
+        let (base, own_bytes, own_files) = match parent {
+            Some(i) => {
+                let n = &tree.nodes[i as usize];
+                (n.size, n.own_bytes, n.own_files)
+            }
+            None => (tree.total(), 0, 0),
+        };
+        let pct = |size: u64| if base == 0 { 0.0 } else { size as f64 * 100.0 / base as f64 };
+        let kids = tree.children_by_size(parent);
+        let mut rows = Vec::new();
+        for &k in kids.iter().take(TREE_MAX_ROWS) {
+            let n = &tree.nodes[k as usize];
+            rows.push(json!({
+                "id": k,
+                "kind": "dir",
+                "name": n.name,
+                "size": n.size,
+                "pct": pct(n.size),
+                "files": n.total_files,
+                "has_children": !n.children.is_empty(),
+            }));
+        }
+        if own_files > 0 {
+            rows.push(json!({
+                "id": Value::Null,
+                "kind": "files",
+                "name": format!("[{own_files} file trực tiếp trong thư mục này]"),
+                "size": own_bytes,
+                "pct": pct(own_bytes),
+                "files": own_files,
+                "has_children": false,
+            }));
+        }
+        let hidden: Vec<_> = kids.iter().skip(TREE_MAX_ROWS).collect();
+        let hidden_bytes: u64 = hidden.iter().map(|&&k| tree.nodes[k as usize].size).sum();
+        json!({
+            "ok": true,
+            "parent": id,
+            "size": base,
+            "rows": rows,
+            "hidden": hidden.len(),
+            "hidden_bytes": hidden_bytes,
+        })
+    }
+
+    /// Mở một thư mục của kết quả trong Explorer. Đường dẫn luôn dựng lại từ id trong cây đã quét,
+    /// không bao giờ nhận chuỗi đường dẫn từ UI.
+    pub fn cleaner_tree_open(&self, id: u64) -> Value {
+        let tree = {
+            let st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+            st.tree.clone()
+        };
+        let Some(path) = tree
+            .as_ref()
+            .and_then(|t| u32::try_from(id).ok().and_then(|i| t.path(i)))
+        else {
+            return json!({"ok": false, "error": "Mục không tồn tại"});
+        };
+        if !path.is_dir() {
+            return json!({"ok": false, "error": "Thư mục không còn tồn tại"});
+        }
+        #[cfg(not(feature = "e2e"))]
+        if std::process::Command::new("explorer.exe").arg(&path).spawn().is_err() {
+            return json!({"ok": false, "error": "Không mở được Explorer"});
+        }
+        json!({"ok": true, "path": path.to_string_lossy()})
     }
 }
 
@@ -1981,6 +2205,66 @@ mod tests {
         assert_eq!(s["errors"], json!([]));
         // Không có API xoá cho duplicate: file vẫn nguyên trên đĩa.
         assert!(a.exists() && b.exists());
+    }
+
+    fn wait_tree_done(c: &Core) -> Value {
+        let t = std::time::Instant::now();
+        loop {
+            let s = c.cleaner_tree_status();
+            if s["phase"] != "scanning" {
+                return s;
+            }
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "timeout: {s}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn cleaner_tree_scan_builds_browsable_read_only_tree() {
+        let dir = sandbox();
+        let tree = sandbox();
+        let root = tree.join("sizetree");
+        let big = root.join("big");
+        let small = root.join("small");
+        fs::create_dir_all(&big).unwrap();
+        fs::create_dir_all(&small).unwrap();
+        let big_file = big.join("b.bin");
+        fs::write(&big_file, vec![0u8; 3000]).unwrap();
+        fs::write(small.join("s.bin"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("top.bin"), vec![0u8; 10]).unwrap();
+        let c = core(&dir);
+
+        assert_eq!(c.cleaner_tree_children(None)["ok"], false, "chưa quét thì chưa có cây");
+        assert_eq!(c.cleaner_tree_scan(Some(&json!([]))) ["ok"], false);
+        let roots = json!([root.to_string_lossy()]);
+        assert_eq!(c.cleaner_tree_scan(Some(&roots))["ok"], true);
+        let s = wait_tree_done(&c);
+        assert_eq!(s["phase"], "done");
+        assert_eq!(s["total"], 3110);
+        assert_eq!(s["truncated"], false);
+        assert_eq!(s["top_files"][0]["size"], 3000);
+
+        let top = c.cleaner_tree_children(None);
+        assert_eq!(top["rows"].as_array().unwrap().len(), 1);
+        let root_id = top["rows"][0]["id"].as_u64().unwrap();
+        let kids = c.cleaner_tree_children(Some(root_id));
+        let rows = kids["rows"].as_array().unwrap();
+        assert_eq!(rows[0]["name"], "big", "nặng nhất trước");
+        assert_eq!(rows[0]["size"], 3000);
+        assert_eq!(rows[1]["name"], "small");
+        assert_eq!(rows[2]["kind"], "files", "file nằm trực tiếp trong thư mục");
+        assert_eq!(rows[2]["size"], 10);
+        assert_eq!(c.cleaner_tree_children(Some(u64::MAX))["ok"], false);
+        // Chỉ đọc: không có gì bị xoá.
+        assert!(big_file.exists());
+    }
+
+    #[test]
+    fn cleaner_tree_open_rejects_unknown_ids() {
+        let dir = sandbox();
+        let c = core(&dir);
+        assert_eq!(c.cleaner_tree_open(0)["ok"], false);
+        assert_eq!(c.cleaner_tree_open(u64::MAX)["ok"], false);
     }
 
     #[test]

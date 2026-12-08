@@ -27,6 +27,7 @@ mod fs;
 mod model;
 mod recycle;
 mod scan;
+mod tree;
 
 pub use delete::{
     clean, clean_with, CleanRecord, DelErr, DeleteOutcome, Deleter, FileJournal, Journal,
@@ -45,6 +46,10 @@ pub use recycle::{
     FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, RECYCLE_FLAGS,
 };
 pub use scan::{rule_matches_name, scan, validate_item_kind};
+pub use tree::{
+    scan_tree, BigFile, Tree, TreeNode, TreeOptions, TreeProgress, DEFAULT_TREE_MAX_DIRS,
+    TREE_TOP_FILES,
+};
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

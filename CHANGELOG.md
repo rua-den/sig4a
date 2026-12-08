@@ -5,6 +5,8 @@
 - Dashboard Kane's Tool Box với giao diện mặc định đen–cam, đổi màu từ thanh tiêu đề và điều hướng theo công cụ.
 - Grammar, Translation và OCR qua Local AI. Phím tắt OCR mở thẳng bộ chọn vùng, sau đó hiện kết quả và bản dịch tiếng Việt ngay trong popup gần vùng chụp.
 - Dọn ổ cần chọn phạm vi và xác nhận đúng danh sách artefact. Thùng rác và xoá vĩnh viễn được xác nhận riêng; báo cáo file trùng chỉ đọc.
+- Dọn ổ có thêm tab "Phân tích dung lượng" chỉ đọc kiểu TreeSize: quét song song thư mục hoặc cả ổ, hiện cây bung/thu theo dung lượng, file nặng nhất và nút mở trong Explorer. Chưa có xoá từ cây.
+- Các file plan chuyển từ root vào `docs/plans/`.
 - Claude Usage ưu tiên profile cần chú ý, hiển thị riêng các cửa sổ quota và phân biệt chạm ngưỡng với chính sách hook theo cache. Widget, cảnh báo và hook có phần cài đặt riêng.
 - Hướng dẫn build, khởi động và kiểm thử trên Windows đã cập nhật trong README.
 
