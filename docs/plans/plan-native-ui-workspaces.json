@@ -1,0 +1,180 @@
+{
+  "title": "Sig4a · Native dashboard (bỏ WebView2) + Terminal grid + Workspaces",
+  "status": "in_progress",
+  "baseline": {
+    "ref": "main",
+    "sha": "7321f88",
+    "branch_policy": "Base on main (owner decision 2026-12-10). Parallel agents work in isolated git worktrees cut from main; the coordinator merges each finished item back into main."
+  },
+  "decisions": {
+    "ui_stack": "Rewrite the dashboard UI from ui.html/wry/WebView2 to native Rust egui/eframe (owner choice). Keep current layout, tabs, Vietnamese copy and the black–orange/blue/purple themes as close as egui allows; pixel parity is not a goal.",
+    "pinned_crates": "eframe/egui/egui_kittest =0.38.0, egui-phosphor =0.15.0, alacritty_terminal =0.26.0, rfd =0.18.0. Exact '=' pins like the rest of the workspace.",
+    "icons": "Phosphor icon font (egui-phosphor, Regular weight) everywhere; accent color for the active item, --dim for idle. Mapping in ui.icons.",
+    "terminal_lifetime": "Running terminals survive closing the dashboard window (owner choice). While any session is alive, close = hide window; tray 'Mở Tool Box' re-shows it with scrollback intact. 'Thoát hẳn' asks before killing live sessions.",
+    "shell": "Owner delegated: pwsh.exe (PowerShell 7) when on PATH, else powershell.exe; -NoLogo, profile kept. Per-pane override: pwsh | powershell | cmd | Git Bash (if installed).",
+    "worktrees": "Show worktree copies, grouped under their main repo and collapsed by default (owner choice).",
+    "claude_profile_button": "Owner request 2026-12-10: every solution/repo card gets a 'Claude' button: pick a Claude Code profile and open a terminal pane in that folder running `claude` with that profile."
+  },
+  "review_findings": [
+    "tao (current) and winit (eframe) cannot both own an event loop in one process: during migration main() picks one at startup (`--native` flag, later default). No mixing in one window.",
+    "Single instance / tray activation: tray currently finds the dashboard by tao window class. The native build must keep a stable window class or a named mutex + registered message so 'Mở Tool Box' re-shows a hidden window instead of spawning a second process.",
+    "Quick popup mode (hotkey Grammar/Translation/OCR popups, quick_mode) is a separate surface: ported in A3, keeps today's popup size/topmost/ESC behaviour.",
+    "App::call takes a tao &Window: controller extraction must remove that dependency (pass a small WindowOps trait) before native pages can reuse it.",
+    "Existing JSON-bridge guards (raw size caps, exact origin, page lease tokens) exist because of WebView. Native pages call typed fns directly; keep the backend trust/admission checks (Ollama pinning, AI_BUSY, deadlines) unchanged — do not weaken them while removing bridge-only checks.",
+    "Workspace scan of D:\\src\\bravo-all (many full copies) is large: scan must be bounded, cancellable, streamed into the UI, and cached per root (re-scan on demand).",
+    "pwsh with user profile can take ~1 s to start; acceptable, shown as 'đang mở…' in pane title.",
+    "Terminal Ctrl+C: send ETX through ConPTY first; Stop escalates to TerminateJobObject after 3 s."
+  ],
+  "work_items": [
+    {
+      "id": "W0-plan-scaffold",
+      "owner": "coordinator (main session)",
+      "wave": 1,
+      "status": "done",
+      "work": "This plan, workspace members cu-term + cu-workspace with pinned deps, merge policy."
+    },
+    {
+      "id": "W-TERM",
+      "owner": "agent: term-core",
+      "wave": 1,
+      "parallel": true,
+      "files": "rust/crates/term/** only",
+      "work": [
+        "Session: spawn shell or `shell -NoLogo -NoExit -Command <cmd>` in a cwd with extra env (e.g. CLAUDE_CONFIG_DIR) over ConPTY using alacritty_terminal::tty + Term; reader thread feeds the parser; notify callback for repaint.",
+        "Job Object per session (kill-on-close); stop(): ETX then terminate after 3 s; exit status captured.",
+        "SessionManager: create/list/get/remove, ids, title, cwd, state (Starting/Running/Exited(code)).",
+        "Shell detection: pwsh on PATH → powershell.exe; cmd; Git Bash via registry/standard paths.",
+        "egui TerminalView widget: monospace grid render (cell colors, bold, inverse, cursor), resize → PTY resize, keyboard input mapping (incl. arrows, Ctrl+C/V with Shift for copy/paste, Enter, Tab, Esc), mouse selection + copy, wheel scrollback (10k), clickable http(s) links (callback).",
+        "Tests: spawn `cmd /c echo` and assert output in grid; job kill leaves no child; key mapping unit tests."
+      ]
+    },
+    {
+      "id": "W-SCAN",
+      "owner": "agent: workspace-core",
+      "wave": 1,
+      "parallel": true,
+      "files": "rust/crates/workspace/** only",
+      "work": [
+        "Model: Root → Repo{path, name, git branch, worktree_of} → Project{kind, path, name, commands[]}; Command{label, program, args, cwd, env, primary}.",
+        "Bounded walk (depth 5, entry + time caps, cancel flag, no junction/symlink follow, skip list from plan), streaming results via callback.",
+        "Detectors: .NET (sln/slnx/csproj, runnable = Web SDK or Exe; launchSettings profiles; build/test/watch), Angular (angular.json applications only, script start), Node (lockfile → pnpm/yarn/bun/npm; dev/start/serve/build/test; monorepo roots), Python (uv/poetry/.venv, [project.scripts], manage.py, uvicorn guess else none), Rust (bins / workspace members), Compose (up/down), Go (cmd/*).",
+        "Worktree grouping: .git file → gitdir → main repo; .claude/worktrees/* and .worktrees/* grouped under parent.",
+        "Claude launch helper: fn claude_command(repo_path, profile: Option<&Path>) -> Command (program `claude`, env CLAUDE_CONFIG_DIR set for non-default profiles, unset/omitted for default ~/.claude).",
+        "Fixture tree under crates/workspace/tests/fixtures + tests for every detector and grouping. No process spawning, no UI."
+      ]
+    },
+    {
+      "id": "W-SHELL",
+      "owner": "agent: native-shell",
+      "wave": 1,
+      "parallel": true,
+      "files": "rust/dashboard/** (Cargo.toml, main.rs startup switch, new src/native/**)",
+      "work": [
+        "Add eframe/egui/egui-phosphor/rfd/egui_kittest deps. `claude-usage-dashboard --native` runs the eframe app; default path unchanged (WebView).",
+        "Frameless window with custom title bar (title, accent picker Cam/Xanh/Tím, min/max/close), drag/resize, min size like today; theme built from ui.html CSS variables.",
+        "Navigation with phosphor icons per ui.icons; pages registry (trait Page { title, icon, ui(&mut self, ui, ctx) }) so later agents add pages without touching the shell. Placeholder pages for every existing tab + Terminal + Workspace.",
+        "Tổng quan page wired to existing usage data (read-only) as the first real page.",
+        "Controller seam: extract App::call's dependency on tao Window into a WindowOps trait so native pages can call backend fns.",
+        "Single-instance + 'show' activation that tray can hit; hide-on-close hook (used later when terminals are alive).",
+        "Vietnamese IME (Telex) check in a TextEdit; record result. egui_kittest smoke test for nav."
+      ]
+    },
+    {
+      "id": "W-INTEGRATE",
+      "owner": "agent: workspace-ui (after wave 1 merges)",
+      "wave": 2,
+      "parallel": false,
+      "work": [
+        "Terminal page: grid presets 1/1x2/2x1/2x2/2x3/3x3 + split right/down, splitter drag, maximize pane, pane title bar (status dot, Restart/Stop/Close), shortcuts, saved layouts.",
+        "Workspace page: roots list (text input + rfd folder picker), scan with progress, tree Root→Repo→Projects, worktree groups collapsed, filter/search, project cards with ▶ Start (primary) + ▾ other commands, 'Mở terminal ở đây', 'Mở thư mục', per-project overrides, pinned 'Start nhóm'.",
+        "Claude button on every repo/solution card: dropdown of profiles from cu_core::config::profiles(cfg) (fallback detect_profiles), remembers last profile per repo; opens a pane titled 'claude · <profile>' in the repo root.",
+        "Start → new pane in Terminal grid; button reflects running state (Stop / Đi tới terminal). Hide-on-close while sessions alive; 'Thoát hẳn' confirmation."
+      ]
+    },
+    {
+      "id": "W-PORT-SETTINGS",
+      "owner": "agent: port-settings",
+      "wave": 3,
+      "parallel": true,
+      "files": "rust/dashboard/src/native/pages/settings*.rs",
+      "work": "Chung, Widget, Cảnh báo, Hook CLI, OCR Popup, Phím tắt, Kiểm tra nhanh, Local AI readiness."
+    },
+    {
+      "id": "W-PORT-TEXT",
+      "owner": "agent: port-text-tools",
+      "wave": 3,
+      "parallel": true,
+      "files": "rust/dashboard/src/native/pages/{grammar,translate,ocr}.rs + quick popup",
+      "work": "Grammar, Translation, OCR (paste image, region capture) and quick popup mode."
+    },
+    {
+      "id": "W-PORT-CLEAN",
+      "owner": "agent: port-cleaner",
+      "wave": 3,
+      "parallel": true,
+      "files": "rust/dashboard/src/native/pages/{cleaner,disk}.rs",
+      "work": "Cleaner review/recycle/permanent, duplicates, disk size tree with virtualized lists."
+    },
+    {
+      "id": "W-PORT-LIVE",
+      "owner": "agent: port-live",
+      "wave": 3,
+      "parallel": true,
+      "files": "rust/dashboard/src/native/pages/live*.rs",
+      "work": "Live Translate two-pane, model setup/provisioning, audio check (native page lease replaces JS heartbeat)."
+    },
+    {
+      "id": "W-CUTOVER",
+      "owner": "coordinator",
+      "wave": 4,
+      "work": "A0 measurement before/after; native becomes default; remove wry, webview2-com, ui.html, shim.js, custom protocol and JS e2e hook; replace dashboard_ui.rs with egui_kittest + controller tests; README drops WebView2 requirement; record numbers here."
+    }
+  ],
+  "ui": {
+    "icons": {
+      "Tổng quan": "SQUARES_FOUR",
+      "Workspace": "FOLDERS",
+      "Terminal": "TERMINAL_WINDOW",
+      "Grammar": "TEXT_AA",
+      "Translation": "TRANSLATE",
+      "OCR": "SCAN",
+      "Live Translate": "SUBTITLES",
+      "Cleaner": "BROOM",
+      "Disk": "CHART_PIE_SLICE",
+      "Local AI": "CPU",
+      "Cài đặt": "GEAR_SIX",
+      "Start": "PLAY",
+      "Stop": "STOP",
+      "Restart": "ARROW_CLOCKWISE",
+      "Claude": "SPARKLE",
+      "Mở terminal ở đây": "TERMINAL",
+      "Mở thư mục": "FOLDER_OPEN",
+      "Chọn thư mục": "FOLDER_PLUS",
+      "Quét lại": "ARROWS_CLOCKWISE",
+      "Split right": "SQUARE_SPLIT_HORIZONTAL",
+      "Split down": "SQUARE_SPLIT_VERTICAL",
+      "Maximize pane": "CORNERS_OUT",
+      "Close": "X",
+      "Project .NET": "FILE_C_SHARP",
+      "Project Angular/Node": "FILE_JS",
+      "Project Python": "FILE_PY",
+      "Project Rust": "GEAR_FINE",
+      "Docker": "CUBE",
+      "Go": "FILE_CODE",
+      "Git branch": "GIT_BRANCH",
+      "Worktree group": "TREE_STRUCTURE"
+    },
+    "theme": "From ui.html :root — bg #0a0a0a, panel #141414, line #303030, fg #f6eee8, dim #ae9b91, accent #fab283 (Cam; Xanh/Tím from ui.html accent picker), ok #8fd694, warn #f5c26b, bad #ef7180, sel #2a201b. Font: Cascadia Mono → Consolas fallback (as ui.html), 13 px."
+  },
+  "part_c_detectors_reference": [
+    {"type": ".NET", "markers": "*.sln, *.slnx, *.csproj", "buttons": "Run per runnable project (Web SDK / Exe), `dotnet run --project`, launch-profile dropdown; Build/Test/Watch on the solution."},
+    {"type": "Angular", "markers": "angular.json", "buttons": "Start (package.json start, usually ng serve) per application; skip libraries; Install if node_modules missing."},
+    {"type": "Node", "markers": "package.json", "buttons": "dev/start/serve/build/test via lockfile package manager."},
+    {"type": "Python", "markers": "pyproject.toml, requirements.txt, manage.py", "buttons": "uv/poetry/.venv; scripts, runserver, uvicorn guess; else only 'Mở terminal ở đây' + custom command."},
+    {"type": "Rust", "markers": "Cargo.toml", "buttons": "cargo run -p <bin>; Build/Test."},
+    {"type": "Docker Compose", "markers": "docker-compose*.yml, compose*.yml", "buttons": "Up/Down."},
+    {"type": "Go", "markers": "go.mod", "buttons": "go run per main package; Test."}
+  ],
+  "safety": "Detection reads marker files only (bounded size). Nothing runs until clicked; command shown before run; no auto npm install. Scan results store paths only. Claude profiles: only directory paths are used; credentials are never read.",
+  "test_fixtures": "Synthetic fixture trees in the repo. Owner folders D:\\stu\\repo and D:\\src are used only for manual validation and never committed."
+}
