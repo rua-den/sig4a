@@ -17,9 +17,15 @@ serde = "=1.0.229"
 serde_json = { version = "=1.0.140", features = ["preserve_order"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 tao = { version = "=0.35.3", default-features = false, features = ["rwh_06"] }
+# Native egui shell (`--native`). glow (OpenGL) renderer: wgpu 30.0.2 DX12 does not compile (gpu-allocator 0.28 uses windows 0.61, wgpu-hal 0.62); see src/native/mod.rs.
+eframe = { version = "=0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "links"] }
+egui = { version = "=0.38.0", default-features = false }
+egui-phosphor = "=0.15.0"
+raw-window-handle = "=0.6.2"
+rfd = { version = "=0.18.0", default-features = false }
 webview2-com = "=0.38.2"
 wry = { version = "=0.55.1", default-features = false, features = ["os-webview", "protocol"] }
-windows-sys = { version = "=0.59.0", features = ["Wdk_Storage_FileSystem", "Wdk_Foundation", "Win32_System_IO", "Win32_System_Kernel", "Win32_Foundation", "Win32_Storage", "Win32_Storage_Packaging_Appx", "Win32_Storage_FileSystem", "Win32_NetworkManagement", "Win32_NetworkManagement_IpHelper", "Win32_Networking", "Win32_Networking_WinSock", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "=0.59.0", features = ["Wdk_Storage_FileSystem", "Wdk_Foundation", "Win32_System_IO", "Win32_System_Kernel", "Win32_Foundation", "Win32_Storage", "Win32_Storage_Packaging_Appx", "Win32_Storage_FileSystem", "Win32_NetworkManagement", "Win32_NetworkManagement_IpHelper", "Win32_Networking", "Win32_Networking_WinSock", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader"] }
 
 [features]
 # JS-driven end-to-end hook (`--e2e <script> <out>`): always on in debug builds, release needs `--features e2e` (tests only).
@@ -27,6 +33,7 @@ e2e = []
 
 [dev-dependencies]
 tempfile = "=3.20.0"
+egui_kittest = "=0.38.0"
 
 [build-dependencies]
 winresource = "=0.1.34"
