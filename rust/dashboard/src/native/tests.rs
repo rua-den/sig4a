@@ -12,11 +12,11 @@ fn core_in(dir: &std::path::Path) -> Core {
     Core::new(Paths::with_root(dir), dir.to_path_buf(), dir.join("claude-usage.exe"), false)
 }
 
-fn app_in(dir: &std::path::Path) -> NativeApp {
+pub(crate) fn app_in(dir: &std::path::Path) -> NativeApp {
     NativeApp::new(Controller::new(core_in(dir), NativeWindow { hwnd: 0 }))
 }
 
-fn harness(app: NativeApp) -> Harness<'static, NativeApp> {
+pub(crate) fn harness(app: NativeApp) -> Harness<'static, NativeApp> {
     Harness::builder().with_size(egui::vec2(1000.0, 700.0)).with_context_setup(super::fonts::install).build_ui_state(
         |ui, app: &mut NativeApp| {
             app.theme().apply(ui.ctx());
@@ -59,8 +59,8 @@ fn every_nav_item_opens_its_page() {
         assert_eq!(h.state().current_id(), *id, "clicking {title}");
         // The page body shows its own heading (a plain label) next to the nav row.
         let labels = h.query_all_by_label(title.as_str()).count();
-        assert!(labels >= 2 || matches!(*id, "workspace" | "terminal"), "page {title} did not render a heading ({labels} matches)");
-        if matches!(*id, "workspace" | "terminal") {
+        assert!(labels >= 2 || matches!(*id, "workspace" | "terminal" | "live"), "page {title} did not render a heading ({labels} matches)");
+        if matches!(*id, "workspace" | "terminal" | "live") {
             continue; // real pages, covered by their own tests
         }
         if *id != "overview" {
