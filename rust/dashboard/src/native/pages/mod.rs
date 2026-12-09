@@ -7,11 +7,15 @@ use super::theme::Theme;
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
+mod cleaner;
+mod disk;
+mod live;
 mod localai;
 mod overview;
 mod placeholder;
 mod settings;
 mod terminal;
+mod tools;
 mod workspace;
 
 /// Toast lifetime.
@@ -94,6 +98,10 @@ pub trait Page {
         true
     }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PageCx);
+    /// The page was deselected, or the window is hiding/closing: release anything held for the page (Live stops capture).
+    fn on_leave(&mut self, _cx: &mut PageCx) {}
+    /// Window shown (`true`) or hidden/minimized (`false`) while this page is the selected one. Runs even when no frame is drawn.
+    fn on_visibility(&mut self, _visible: bool, _cx: &mut PageCx) {}
 }
 
 /// Sidebar order. One line per page.
@@ -105,11 +113,11 @@ pub fn registry() -> Vec<Box<dyn Page>> {
         Box::new(workspace::Workspace::default()),
         Box::new(terminal::Terminal::default()),
         Box::new(Placeholder::new("usage", "Claude Usage", ph::CHART_LINE_UP)),
-        Box::new(Placeholder::new("grammar", "Grammar", ph::TEXT_AA).with_text_edit()),
-        Box::new(Placeholder::new("translation", "Translation", ph::TRANSLATE)),
-        Box::new(Placeholder::new("ocr", "OCR", ph::SCAN)),
-        Box::new(Placeholder::new("live", "Live Translate", ph::SUBTITLES)),
-        Box::new(Placeholder::new("cleaner", "Dọn ổ", ph::BROOM)),
+        Box::new(tools::Grammar::default()),
+        Box::new(tools::Translation::default()),
+        Box::new(tools::Ocr::default()),
+        Box::new(live::Live::new()),
+        Box::new(cleaner::Cleaner::default()),
         Box::new(localai::LocalAi::default()),
         Box::new(settings::Settings::default()),
     ]

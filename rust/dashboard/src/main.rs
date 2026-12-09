@@ -591,7 +591,8 @@ fn arg_after(flag: &str) -> Option<(String, String)> {
 }
 
 fn quick_tool() -> Option<(String, String)> {
-    let mut it = std::env::args().skip(1);
+    // `--native` may come first: `--native --quick-tool <tool>` runs the egui popup.
+    let mut it = std::env::args().skip(1).filter(|a| a != "--native");
     if it.next()?.as_str() != "--quick-tool" {
         return None;
     }
@@ -614,7 +615,10 @@ fn main() {
     };
     // The egui shell owns its own winit event loop: never build a tao loop in the same process.
     if std::env::args().skip(1).any(|a| a == "--native") {
-        native::run(paths);
+        match quick_tool() {
+            Some((tool, text)) => native::run_quick(paths, tool, text),
+            None => native::run(paths),
+        }
         return;
     }
     let quick = quick_tool();

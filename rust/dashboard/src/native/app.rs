@@ -15,6 +15,8 @@ pub struct NativeApp {
     theme: Theme,
     pages: Vec<Box<dyn Page>>,
     current: usize,
+    /// Page whose lease hooks ([`Page::on_leave`], [`Page::on_visibility`]) are armed.
+    active: usize,
     toasts: Toasts,
     navigate_to: Option<String>,
     nav_collapsed: bool,
@@ -35,10 +37,21 @@ impl NativeApp {
             theme: Theme::new(accent),
             pages: pages::registry(),
             current: 0,
+            active: 0,
             toasts: Toasts::default(),
             navigate_to: None,
             nav_collapsed,
         }
+    }
+
+    #[cfg(test)]
+    pub fn controller_for_test(&mut self) -> &mut Controller {
+        &mut self.controller
+    }
+
+    #[cfg(test)]
+    pub fn sync_for_test(&mut self, ctx: &egui::Context) {
+        self.sync_pages(ctx);
     }
 
     #[cfg(test)]
@@ -90,7 +103,31 @@ impl NativeApp {
         }
     }
 
-    fn request_close(&self, ctx: &egui::Context) {
+    /// Page-lease hooks that must run even when no frame is drawn: deselected page, hidden or minimized window.
+    fn sync_pages(&mut self, ctx: &egui::Context) {
+        let visible = self.controller.window_visible();
+        let NativeApp { pages, controller, toasts, navigate_to, current, active, term, theme, .. } = self;
+        let mut cx = PageCx { ctx, theme, controller, term, navigate_to, toasts };
+        if *active != *current {
+            pages[*active].on_leave(&mut cx);
+            *active = *current;
+        }
+        pages[*current].on_visibility(visible, &mut cx);
+    }
+
+    /// Closing or hiding the window: the selected page releases its lease (Live stops capture); a real close also
+    /// reaps the Live helper and installer.
+    pub(super) fn leave_for_close(&mut self, ctx: &egui::Context, exiting: bool) {
+        let NativeApp { pages, controller, toasts, navigate_to, current, term, theme, .. } = self;
+        let mut cx = PageCx { ctx, theme, controller, term, navigate_to, toasts };
+        pages[*current].on_leave(&mut cx);
+        if exiting {
+            controller.shutdown_live();
+        }
+    }
+
+    fn request_close(&mut self, ctx: &egui::Context) {
+        self.leave_for_close(ctx, !self.hides_on_close());
         if self.hides_on_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
@@ -102,10 +139,17 @@ impl NativeApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.controller.tick();
+        if self.controller.pump_live() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        self.sync_pages(&ctx);
         self.term.bind_ctx(&ctx);
         ctx.request_repaint_after(super::controller::SNAPSHOT_MAX_AGE);
 
         let (maximized, close_requested) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().close_requested()));
+        if close_requested {
+            self.leave_for_close(&ctx, !self.hides_on_close());
+        }
         if close_requested && self.hides_on_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -160,6 +204,7 @@ impl NativeApp {
             });
         if let Some(i) = nav_out.clicked {
             self.current = i;
+            self.sync_pages(&ctx);
         }
         if nav_out.toggle_collapse {
             self.nav_collapsed = !self.nav_collapsed;
@@ -182,6 +227,7 @@ impl NativeApp {
         }
         if let Some(id) = self.navigate_to.take() {
             self.select(&id);
+            self.sync_pages(&ctx);
         }
 
         titlebar::frame_and_resize(&ctx, maximized);
@@ -219,6 +265,10 @@ impl eframe::App for NativeApp {
         if instance::take_live_request() {
             self.select("live");
         }
+        if self.controller.pump_live() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        self.sync_pages(ctx);
         if instance::take_show_request() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

@@ -12,11 +12,11 @@ fn core_in(dir: &std::path::Path) -> Core {
     Core::new(Paths::with_root(dir), dir.to_path_buf(), dir.join("claude-usage.exe"), false)
 }
 
-fn app_in(dir: &std::path::Path) -> NativeApp {
+pub(crate) fn app_in(dir: &std::path::Path) -> NativeApp {
     NativeApp::new(Controller::new(core_in(dir), NativeWindow { hwnd: 0 }))
 }
 
-fn harness(app: NativeApp) -> Harness<'static, NativeApp> {
+pub(crate) fn harness(app: NativeApp) -> Harness<'static, NativeApp> {
     Harness::builder().with_size(egui::vec2(1000.0, 700.0)).with_context_setup(super::fonts::install).build_ui_state(
         |ui, app: &mut NativeApp| {
             app.theme().apply(ui.ctx());
@@ -59,8 +59,8 @@ fn every_nav_item_opens_its_page() {
         assert_eq!(h.state().current_id(), *id, "clicking {title}");
         // The page body shows its own heading (a plain label) next to the nav row.
         let labels = h.query_all_by_label(title.as_str()).count();
-        assert!(labels >= 2 || matches!(*id, "workspace" | "terminal"), "page {title} did not render a heading ({labels} matches)");
-        if matches!(*id, "workspace" | "terminal" | "localai" | "settings") {
+        assert!(labels >= 2 || matches!(*id, "workspace" | "terminal" | "live" | "cleaner" | "grammar" | "translation" | "ocr" | "localai" | "settings"), "page {title} did not render a heading ({labels} matches)");
+        if matches!(*id, "workspace" | "terminal" | "live" | "cleaner" | "grammar" | "translation" | "ocr" | "localai" | "settings") {
             continue; // real pages, covered by their own tests
         }
         if *id != "overview" {
@@ -149,14 +149,14 @@ fn text_edit_accepts_vietnamese_text_and_ime_commit() {
     assert!(app.select("grammar"));
     let mut h = harness(app);
     h.run();
-    let edit = h.get_by_role(Role::MultilineTextInput);
+    // Grammar page: the first multi-line box is the input, the second the result.
+    let edit = h.get_all_by_role(Role::MultilineTextInput).next().unwrap();
     edit.focus();
     h.run();
     h.event(egui::Event::Ime(egui::ImeEvent::Preedit { text: "viêt".into(), active_range_chars: None }));
     h.event(egui::Event::Ime(egui::ImeEvent::Commit("việt".into())));
     h.run();
-    h.get_by_role(Role::MultilineTextInput);
-    assert_eq!(h.get_by_role(Role::MultilineTextInput).value().as_deref(), Some("việt"));
+    assert_eq!(h.get_all_by_role(Role::MultilineTextInput).next().unwrap().value().as_deref(), Some("việt"));
 }
 
 // ---- Workspace and Terminal pages ----

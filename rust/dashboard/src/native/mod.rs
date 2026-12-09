@@ -10,18 +10,25 @@ mod controller;
 mod fonts;
 mod instance;
 mod nav;
+mod ocr_tool;
 mod pages;
+mod quick;
 mod term_state;
+mod text_tool;
 mod theme;
 mod titlebar;
+mod tools;
 mod workspace_data;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_tests;
 
 pub use app::NativeApp;
 pub use controller::{Controller, NativeWindow};
 pub use instance::activate_existing;
+pub use quick::run as run_quick;
 
 use crate::api::Core;
 use crate::geom::{self, MIN_H, MIN_W};
