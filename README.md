@@ -4,7 +4,9 @@
 
 ## Build và mở ứng dụng trên Windows
 
-Cần Rust stable qua `rustup`, bộ công cụ C++ MSVC x64 (Visual Studio Build Tools và Windows SDK), và [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) để mở dashboard.
+Cần Rust stable qua `rustup` và bộ công cụ C++ MSVC x64 (Visual Studio Build Tools và Windows SDK). Dashboard mặc định là giao diện native (egui, OpenGL), không cần WebView2. Giao diện WebView2 cũ vẫn mở được trong một bản phát hành bằng `claude-usage-dashboard.exe --webview` hoặc biến môi trường `SIG4A_DASHBOARD=webview`; khi đó cần [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+
+Tab **Workspace** quét thư mục bạn chọn, nhận diện project (.NET, Angular, Node, Python, Rust, Docker Compose, Go) và có nút **Start** mở lệnh chạy trong tab **Terminal** (lưới terminal ConPTY); nút **Claude** mở `claude` ở thư mục repo với profile đã chọn. Lệnh chỉ chạy khi bấm.
 
 Từ thư mục gốc repo:
 

@@ -88,6 +88,8 @@ fn tray_menu_opens_single_dashboard() {
     fs::create_dir_all(&home).unwrap();
     fs::write(data.join("config.json"), r#"{"autostart": false}"#).unwrap();
     let mut cmd = Command::new(&tray);
+    // This test checks the legacy WebView window; the tray's child inherits the selector.
+    cmd.env("SIG4A_DASHBOARD", "webview");
     cmd.arg("--hidden")
         .env("LOCALAPPDATA", &local)
         .env("USERPROFILE", &home)

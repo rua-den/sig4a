@@ -118,7 +118,8 @@
       "wave": 3,
       "parallel": true,
       "files": "rust/dashboard/src/native/pages/settings*.rs",
-      "work": "Chung, Widget, Cảnh báo, Hook CLI, OCR Popup, Phím tắt, Kiểm tra nhanh, Local AI readiness."
+      "work": "Chung, Widget, Cảnh báo, Hook CLI, OCR Popup, Phím tắt, Kiểm tra nhanh, Local AI readiness.",
+      "status": "done"
     },
     {
       "id": "W-PORT-TEXT",
@@ -126,7 +127,8 @@
       "wave": 3,
       "parallel": true,
       "files": "rust/dashboard/src/native/pages/{grammar,translate,ocr}.rs + quick popup",
-      "work": "Grammar, Translation, OCR (paste image, region capture) and quick popup mode."
+      "work": "Grammar, Translation, OCR (paste image, region capture) and quick popup mode.",
+      "status": "done"
     },
     {
       "id": "W-PORT-CLEAN",
@@ -134,7 +136,8 @@
       "wave": 3,
       "parallel": true,
       "files": "rust/dashboard/src/native/pages/{cleaner,disk}.rs",
-      "work": "Cleaner review/recycle/permanent, duplicates, disk size tree with virtualized lists."
+      "work": "Cleaner review/recycle/permanent, duplicates, disk size tree with virtualized lists.",
+      "status": "done"
     },
     {
       "id": "W-PORT-LIVE",
@@ -142,13 +145,17 @@
       "wave": 3,
       "parallel": true,
       "files": "rust/dashboard/src/native/pages/live*.rs",
-      "work": "Live Translate two-pane, model setup/provisioning, audio check (native page lease replaces JS heartbeat)."
+      "work": "Live Translate two-pane, model setup/provisioning, audio check (native page lease replaces JS heartbeat).",
+      "status": "done"
     },
     {
       "id": "W-CUTOVER",
       "owner": "coordinator",
       "wave": 4,
-      "work": "A0 measurement before/after; native becomes default; remove wry, webview2-com, ui.html, shim.js, custom protocol and JS e2e hook; replace dashboard_ui.rs with egui_kittest + controller tests; README drops WebView2 requirement; record numbers here."
+      "work": "A0 measurement before/after; native becomes default; remove wry, webview2-com, ui.html, shim.js, custom protocol and JS e2e hook; replace dashboard_ui.rs with egui_kittest + controller tests; README drops WebView2 requirement; record numbers here.",
+      "status": "in_progress",
+      "step_1_done": "Native is the default (tray, hotkey popups, --live-translate). Legacy WebView reachable via --webview, SIG4A_DASHBOARD=webview, or the debug --e2e JS hook used by the existing WebView tests.",
+      "step_2_pending": "After owner validates native in daily use: delete wry/webview2-com/ui.html/shim.js/custom protocol/JS e2e hook and WebView tests; drop --webview."
     }
   ],
   "ui": {
@@ -233,5 +240,10 @@
       "webview_total_working_set_mb": 375.6,
       "webview_total_private_mb": 183.3
     }
-  }
+  },
+  "open_issues": [
+    "Pre-existing test setup_trust::windows_listener_owner_rejects_wildcard_listener binds 0.0.0.0 and triggers a Windows Firewall prompt on each new test binary; proposed #[ignore] (awaiting owner).",
+    "Owner's global commit-msg hook (C:/GitHooks) strips Co-Authored-By trailers; awaiting owner decision.",
+    "tray_opens_dashboard integration test requires no running tray; not run on the owner's machine."
+  ]
 }

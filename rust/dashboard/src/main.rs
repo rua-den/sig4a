@@ -592,7 +592,7 @@ fn arg_after(flag: &str) -> Option<(String, String)> {
 
 fn quick_tool() -> Option<(String, String)> {
     // `--native` may come first: `--native --quick-tool <tool>` runs the egui popup.
-    let mut it = std::env::args().skip(1).filter(|a| a != "--native");
+    let mut it = std::env::args().skip(1).filter(|a| a != "--native" && a != "--webview");
     if it.next()?.as_str() != "--quick-tool" {
         return None;
     }
@@ -609,12 +609,19 @@ fn quick_tool() -> Option<(String, String)> {
     Some((tool, text))
 }
 
+/// The egui dashboard is the default. The legacy WebView2 UI stays reachable for one release as a fallback:
+/// `--webview`, `SIG4A_DASHBOARD=webview`, or the debug-only `--e2e` JS hook (its tests drive ui.html).
+fn use_webview() -> bool {
+    std::env::args().skip(1).any(|a| a == "--webview" || a == "--e2e")
+        || std::env::var("SIG4A_DASHBOARD").is_ok_and(|v| v.eq_ignore_ascii_case("webview"))
+}
+
 fn main() {
     let Ok(paths) = cu_core::paths::Paths::from_env() else {
         std::process::exit(1);
     };
     // The egui shell owns its own winit event loop: never build a tao loop in the same process.
-    if std::env::args().skip(1).any(|a| a == "--native") {
+    if !use_webview() {
         match quick_tool() {
             Some((tool, text)) => native::run_quick(paths, tool, text),
             None => native::run(paths),
@@ -623,7 +630,7 @@ fn main() {
     }
     let quick = quick_tool();
     let quick_mode = quick.is_some();
-    let startup_live = !quick_mode && std::env::args().nth(1).as_deref() == Some("--live-translate");
+    let startup_live = !quick_mode && std::env::args().skip(1).find(|a| a != "--webview").as_deref() == Some("--live-translate");
     let startup_ocr = quick.as_ref().is_some_and(|(tool, _)| tool == "ocr");
     let instance_class = if quick_mode { win::QUICK_CLASS } else { win::CLASS };
     if let Some(existing) = win::find_existing(instance_class) {
