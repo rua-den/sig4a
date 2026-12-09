@@ -119,7 +119,9 @@ textarea:focus{outline:0;border-color:var(--accent)}
 @media (max-width:640px){.charts{grid-template-columns:1fr;gap:0}.chart{max-height:90px}.charts .box{padding:2px 8px}.cbar{font-size:11px;line-height:1.25}#clean{gap:0 10px}#croots{height:40px}#dlist{max-height:190px}.dgrp{padding:1px 0}main{padding:4px 10px}.box{padding:3px 10px}.set{gap:3px 10px}.sep{display:none}}
 .clean-wide{grid-column:1/-1!important;min-width:0}
 #ttree{max-height:340px;overflow-y:auto}#ttree:empty{display:none}
-.trow{display:grid;grid-template-columns:22px minmax(0,1fr) 90px 72px 50px 76px auto;gap:6px;align-items:center;min-width:0;padding:2px 0;border-bottom:1px solid var(--line);font-size:12px}
+.tbrow{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:6px;padding:2px 0;border-bottom:1px solid var(--line);font-size:12px}.tbrow .tn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;user-select:text}
+#tree-review-paths{padding-left:18px;margin:4px 0;overflow-wrap:anywhere;user-select:text;max-height:135px;overflow-y:auto}#tree-review h3,#tree-review p{margin:6px 0}#tree-review{margin:8px 0}
+.trow{display:grid;grid-template-columns:20px 22px minmax(0,1fr) 90px 72px 50px 76px auto;gap:6px;align-items:center;min-width:0;padding:2px 0;border-bottom:1px solid var(--line);font-size:12px}
 .trow .tn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;user-select:text}
 .trow .tt{background:none;border:0;color:var(--fg);cursor:pointer;padding:0;font-size:12px}.trow .tt:disabled{color:var(--dim);cursor:default}
 .trow .track{height:7px;background:#2b2b2b;border-radius:2px;overflow:hidden}.trow .track i{display:block;height:7px;border-radius:2px;background:var(--c,var(--accent))}
@@ -372,10 +374,19 @@ textarea:focus{outline:0;border-color:var(--accent)}
     <p id="dups-scope" class="hint"></p><div id="dlist"></div>
    </section>
    <section id="clean-tree" class="clean-wide" aria-label="Phân tích dung lượng chỉ đọc" hidden>
-    <p>Phân tích dung lượng · chỉ xem, không xoá. Kích thước là dung lượng file (như cột Size của Explorer); junction và symlink không được đi theo.</p>
+    <p>Phân tích dung lượng. Kích thước là dung lượng file (như cột Size của Explorer); junction và symlink không được đi theo. Có thể chọn thư mục con để đưa vào Thùng rác; thư mục hệ thống, thư mục của SIG4A và các thư mục chính trong hồ sơ người dùng bị chặn.</p>
     <label class="clean-wide">Thư mục cần phân tích (mỗi dòng một đường dẫn, ví dụ C:\ hoặc D:\)<textarea id="troots" rows="2" spellcheck="false" placeholder="Nhập đường dẫn thư mục hoặc ổ"></textarea></label>
     <div class="clean-actions"><button class="b p" id="tscan" onclick="scanTree()">Phân tích</button><button class="b" id="tcancel" onclick="cancelTree()" hidden>Dừng</button><span id="tstatus" role="status">Chưa quét</span></div>
     <div id="ttree" role="tree" aria-label="Cây dung lượng"></div>
+    <div class="clean-actions"><span id="ttotal" role="status">Đã chọn 0 thư mục · 0 B</span>
+     <button class="b" id="trecyc" onclick="armTreeDelete()" disabled>Đưa vào Thùng rác…</button>
+     <button class="b" id="tclear" onclick="clearTreeSelection()" disabled>Bỏ chọn</button></div>
+    <section id="tree-review" class="box" aria-labelledby="tree-review-title" hidden>
+     <h3 id="tree-review-title">Xác nhận đưa vào Thùng rác</h3><p id="tree-review-summary"></p><ul id="tree-review-paths"></ul>
+     <div class="clean-actions"><button class="b" id="tree-cancel" onclick="cancelTreeReview(true)">Huỷ xác nhận</button>
+     <button class="b p" id="tree-confirm" onclick="confirmTreeDelete()" disabled>Xác nhận đưa vào Thùng rác</button></div>
+    </section>
+    <div id="tresult" role="status"></div>
     <details id="tbig" hidden><summary>File nặng nhất</summary><div id="tbiglist"></div></details>
    </section>
   </div>
@@ -667,6 +678,7 @@ function cancelCleanReview(focus=false){
 }
 function cleanView(view){
  if(view!==cleanTab)cancelCleanReview();
+ if(view!=='tree')cancelTreeReview();
  cleanTab=view;$('clean-artifacts').hidden=view!=='artifacts';$('clean-dups').hidden=view!=='dups';$('clean-tree').hidden=view!=='tree';
  $('clean-view-tree').setAttribute('aria-pressed',String(view==='tree'));
  $('clean-view-artifacts').setAttribute('aria-pressed',String(view==='artifacts'));
@@ -744,16 +756,18 @@ async function scanDups(){
 let treeTimer=null,treePolling=false,treePhase='',treeStarting=false;
 function stopTreePoll(){if(treeTimer){clearInterval(treeTimer);treeTimer=null}}
 function startTreePoll(){if(treeTimer)return;treeTimer=setInterval(async()=>{if(treePolling)return;treePolling=true;
- try{const s=await api.cleaner_tree_status();applyTree(s);if(s&&s.phase!=='scanning')stopTreePoll()}catch(e){}finally{treePolling=false}},400)}
+ try{const s=await api.cleaner_tree_status();applyTree(s);syncTreeControls();if(s&&s.phase!=='scanning'&&!s.deleting)stopTreePoll()}catch(e){}finally{treePolling=false}},400)}
+const treeSel=new Map();let treeReview=null,treeDeleting=false,treeSubmitting=false,treeSeq=null;
 function treeRow(r,depth){
+ const pick=r.kind==='dir'&&depth>0?`<input type="checkbox" data-act="pick" data-size="${+r.size||0}" aria-label="Chọn ${esc(r.name)}"${treeSel.has(+r.id)?' checked':''}>`:'<span></span>';
  const open=r.kind==='dir'?`<button class="b" data-act="open" aria-label="Mở ${esc(r.name)} trong Explorer">Mở</button>`:'<span></span>';
  const tog=r.has_children?`<button class="tt" data-act="toggle" aria-expanded="false" aria-label="Bung ${esc(r.name)}">▸</button>`:'<span class="tt">·</span>';
- return `<div class="trow" role="treeitem" data-depth="${depth}" data-id="${r.id==null?'':+r.id}" style="margin-left:${depth*16}px">${tog}<span class="tn" title="${esc(r.name)}">${esc(r.name)}</span>`+
+ return `<div class="trow" role="treeitem" data-depth="${depth}" data-id="${r.id==null?'':+r.id}" style="margin-left:${depth*16}px">${pick}${tog}<span class="tn" title="${esc(r.name)}">${esc(r.name)}</span>`+
   `<span class="track"><i style="width:${Math.max(0,Math.min(100,r.pct||0)).toFixed(1)}%;--c:${r.kind==='files'?'var(--warn)':'var(--accent)'}"></i></span>`+
   `<b title="${r.size} B">${fmtSize(r.size)}</b><span class="tp">${(r.pct||0).toFixed(1)}%</span><span class="tf">${r.files} file</span>${open}</div>`}
 function treeRowsHtml(res,depth){
  const rows=(res.rows||[]).map(r=>treeRow(r,depth)).join('');
- const more=res.hidden>0?`<div class="trow tmore" style="margin-left:${depth*16}px"><span></span><span class="tn">… và ${res.hidden} mục nhỏ hơn</span><span></span><b>${fmtSize(res.hidden_bytes)}</b><span></span><span></span><span></span></div>`:'';
+ const more=res.hidden>0?`<div class="trow tmore" style="margin-left:${depth*16}px"><span></span><span></span><span class="tn">… và ${res.hidden} mục nhỏ hơn</span><span></span><b>${fmtSize(res.hidden_bytes)}</b><span></span><span></span><span></span></div>`:'';
  return rows+more}
 async function loadTreeRoots(){
  const res=await api.cleaner_tree_children(null);
@@ -772,29 +786,82 @@ async function toggleTreeRow(row){
 document.addEventListener('click',async ev=>{
  const el=ev.target.closest?.('#ttree [data-act]');if(!el)return;
  const row=el.closest('.trow');if(!row)return;
+ if(el.dataset.act==='pick'){const id=+row.dataset.id;if(el.checked)treeSel.set(id,{size:+el.dataset.size||0,name:row.querySelector('.tn')?.textContent||''});else treeSel.delete(id);
+  cancelTreeReview();syncTreeControls();return}
  if(el.dataset.act==='toggle')toggleTreeRow(row);
  else if(el.dataset.act==='open'){try{const r=await api.cleaner_tree_open(+row.dataset.id);if(!r?.ok)toast(r?.error||'Không mở được thư mục.')}catch(e){toast('Không mở được thư mục.')}}});
 function applyTree(s){
  if(!s)return;
+ const wasDeleting=treeDeleting;treeDeleting=!!s.deleting;
+ if(treeSeq!==null&&s.seq!==treeSeq){treeSel.clear();cancelTreeReview()}
+ treeSeq=s.seq;
+ const outs=s.outcomes||[],okN=outs.filter(o=>o.ok).length;
+ setHTML('tresult',(s.interrupted?'<div style="color:var(--warn)">⚠ Lần đưa vào Thùng rác trước bị ngắt. Kiểm tra Thùng rác và phân tích lại.</div>':'')+
+  (treeDeleting?'<b>Đang đưa vào Thùng rác…</b>':outs.length?`<b>Đã đưa vào Thùng rác: ${okN} · Lỗi hoặc bị chặn: ${outs.length-okN}</b>`+
+  outs.map(o=>`<div>${o.id?esc(o.id)+': ':''}${o.ok?'<span style="color:var(--ok)">✓ Thành công</span>':'<span style="color:var(--bad)">⚠ '+esc(o.err||'Lỗi')+'</span>'}</div>`).join(''):''));
+ if(wasDeleting&&!treeDeleting){loadTreeRoots().catch(()=>{});const big=s.top_files||[];$('tbig').hidden=!big.length;
+  $('tbiglist').innerHTML=big.map(f=>`<div class="tbrow"><span class="tn" title="${esc(f.path)}">${esc(f.path)}</span><b title="${f.size} B">${fmtSize(f.size)}</b></div>`).join('')}
  const prev=treePhase;treePhase=s.phase;const run=s.phase==='scanning';
- setText('tscan',run?'Đang quét…':'Phân tích');$('tscan').disabled=run||treeStarting;$('tcancel').hidden=!run;
+ setText('tscan',run?'Đang quét…':'Phân tích');$('tscan').disabled=run||treeStarting||treeDeleting;$('tcancel').hidden=!run;
  const errs=(s.errors||[]).filter(Boolean),sec=(s.elapsed_ms/1000).toFixed(1);
  setText('tstatus',run?`Đang quét… ${s.dirs} thư mục · ${s.files} file · ${fmtSize(s.bytes)} · ${sec}s`:
   s.phase==='done'?`${s.cancelled?'⚠ Đã dừng, kết quả chưa đầy đủ':s.truncated?'⚠ Quá nhiều thư mục, kết quả chưa đầy đủ':'Xong'} · tổng ${fmtSize(s.total)} · ${s.dirs} thư mục · ${s.files} file · bỏ qua ${s.skipped} · ${sec}s`+(errs.length?' · lỗi: '+errs.slice(0,3).join('; ')+(errs.length>3?` (+${errs.length-3})`:''):''):'Chưa quét');
  if(prev==='scanning'&&s.phase==='done'){
   loadTreeRoots().catch(()=>{});
   const big=s.top_files||[];$('tbig').hidden=!big.length;
-  $('tbiglist').innerHTML=big.map(f=>`<div class="trow"><span class="tn" title="${esc(f.path)}">${esc(f.path)}</span><b title="${f.size} B">${fmtSize(f.size)}</b></div>`).join('')}}
+  $('tbiglist').innerHTML=big.map(f=>`<div class="tbrow"><span class="tn" title="${esc(f.path)}">${esc(f.path)}</span><b title="${f.size} B">${fmtSize(f.size)}</b></div>`).join('')}
+ syncTreeControls()}
 async function scanTree(){
  if($('tscan').disabled)return;
  const roots=$('troots').value.split('\n').map(p=>p.trim()).filter(Boolean);
  if(!roots.length){toast('Nhập thư mục cần phân tích.');return}
  treeStarting=true;$('tscan').disabled=true;
  try{const r=await api.cleaner_tree_scan(roots);
-  if(r?.ok||r?.error==='đang chạy'){$('ttree').innerHTML='';$('tbig').hidden=true;treePhase='scanning';applyTree(await api.cleaner_tree_status());startTreePoll()}
+  if(r?.ok||r?.error==='đang chạy'){treeSel.clear();cancelTreeReview();$('ttree').innerHTML='';$('tbig').hidden=true;treePhase='scanning';applyTree(await api.cleaner_tree_status());startTreePoll()}
   else toast(r?.error||'Không phân tích được.')}
  catch(e){toast('Không phân tích được.')}finally{treeStarting=false;if(treePhase!=='scanning')$('tscan').disabled=false}}
 async function cancelTree(){try{await api.cleaner_tree_cancel()}catch(e){}}
+function treeSelIds(){return [...treeSel.keys()].sort((a,b)=>a-b)}
+function syncTreeControls(){
+ const n=treeSel.size,bytes=[...treeSel.values()].reduce((t,v)=>t+v.size,0);
+ setText('ttotal',`Đã chọn ${n} thư mục · ${fmtSize(bytes)}`);
+ const busy=treeDeleting||treeSubmitting||treePhase!=='done';
+ $('trecyc').disabled=busy||!n||n>20;$('tclear').disabled=!n||treeSubmitting;
+ $('tree-confirm').disabled=busy||!treeReview?.ticket;
+ for(const el of $('ttree').querySelectorAll('input[data-act="pick"]'))el.disabled=busy;
+}
+function clearTreeSelection(){treeSel.clear();for(const el of $('ttree').querySelectorAll('input[data-act="pick"]'))el.checked=false;cancelTreeReview();syncTreeControls()}
+function cancelTreeReview(focus=false){
+ const old=treeReview;treeReview=null;$('tree-review').hidden=true;
+ if(old?.ticket)void api.cleaner_tree_cancel_review(old.ticket).catch(()=>{});
+ syncTreeControls();if(focus&&old)$('trecyc').focus();
+}
+// Bước 1: server kiểm tra lựa chọn (đường dẫn dựng lại từ id, danh sách chặn) và cấp ticket.
+async function armTreeDelete(){
+ if($('trecyc').disabled)return;
+ cancelTreeReview();const ids=treeSelIds();if(ids.length>20){toast('Chọn tối đa 20 thư mục mỗi lần.');return}
+ const review={ids,ticket:null,count:0,bytes:0};treeReview=review;
+ $('tree-review').hidden=false;setText('tree-review-summary','Đang kiểm tra lựa chọn…');setHTML('tree-review-paths','');
+ syncTreeControls();$('tree-cancel').focus();fit(true);
+ let r;try{r=await api.cleaner_tree_review(ids)}catch(e){}
+ if(treeReview!==review){if(r?.ticket)void api.cleaner_tree_cancel_review(r.ticket).catch(()=>{});return}
+ if(!r?.ok||!r.ticket){cancelTreeReview();toast(r?.error||'Không kiểm tra được lựa chọn.',4000);return}
+ review.ticket=r.ticket;review.count=r.count;review.bytes=r.bytes;
+ setText('tree-review-summary',`${r.count} thư mục · ${fmtSize(r.bytes)} (${r.bytes} B) sẽ được đưa vào Thùng rác. Có thể khôi phục từ Thùng rác. Nếu Windows báo không thể đưa vào Thùng rác, hãy huỷ lời nhắc đó để không xoá vĩnh viễn.`);
+ setHTML('tree-review-paths',(r.items||[]).map(it=>`<li>${esc(it.path)} · ${fmtSize(it.size)}</li>`).join(''));
+ syncTreeControls();fit(true);
+}
+// Bước 2: gửi đúng ids + số lượng + tổng dung lượng đã duyệt; mỗi thư mục được kiểm tra lại ngay trước khi xoá.
+async function confirmTreeDelete(){
+ const r=treeReview;
+ if(!r?.ticket||$('tree-confirm').disabled||JSON.stringify(r.ids)!==JSON.stringify(treeSelIds())){cancelTreeReview();return}
+ treeReview=null;$('tree-review').hidden=true;treeSubmitting=true;syncTreeControls();
+ try{const res=await api.cleaner_tree_delete(r.ids,r.ticket,r.count,r.bytes);
+  if(!res?.ok)toast(res?.error||'Không đưa được vào Thùng rác.',4000);
+  else{treeSel.clear();treeDeleting=true;applyTree(await api.cleaner_tree_status());startTreePoll()}}
+ catch(e){toast('Không nhận được kết quả. Kiểm tra Thùng rác trước khi thử lại.');startTreePoll()}
+ finally{treeSubmitting=false;syncTreeControls()}
+}
 async function scanClean(){
  if($('cscan').disabled)return;
  cancelCleanReview();

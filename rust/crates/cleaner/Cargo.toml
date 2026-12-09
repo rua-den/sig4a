@@ -2,7 +2,7 @@
 name = "cu-cleaner"
 version.workspace = true
 edition.workspace = true
-description = "Read-only scanner for build artefacts (bin/obj/.vs/node_modules/TestResults). Never deletes."
+description = "Scanner for build artefacts and folder sizes. Deletion only through re-validated, caller-approved Deleter/PathRecycler calls."
 
 [lib]
 name = "cu_cleaner"

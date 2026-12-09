@@ -441,6 +441,14 @@ impl App {
             "cleaner_tree_cancel" => c.cleaner_tree_cancel(),
             "cleaner_tree_status" => c.cleaner_tree_status(),
             "cleaner_tree_children" => c.cleaner_tree_children(a.first().and_then(Value::as_u64)),
+            "cleaner_tree_review" => c.cleaner_tree_review(a.first().and_then(Value::as_array).map_or(&[][..], |v| v.as_slice())),
+            "cleaner_tree_cancel_review" => c.cleaner_tree_cancel_review(a.first().and_then(Value::as_str).unwrap_or("")),
+            "cleaner_tree_delete" => c.cleaner_tree_delete(
+                a.first().and_then(Value::as_array).map_or(&[][..], |v| v.as_slice()),
+                a.get(1).and_then(Value::as_str).unwrap_or(""),
+                a.get(2).and_then(Value::as_u64),
+                a.get(3).and_then(Value::as_u64),
+            ),
             "cleaner_tree_open" => c.cleaner_tree_open(a.first().and_then(Value::as_u64).unwrap_or(u64::MAX)),
             "cleaner_cancel_review" => c.cleaner_cancel_review(a.first().and_then(Value::as_str).unwrap_or("")),
             "cleaner_review" | "cleaner_clean" => {

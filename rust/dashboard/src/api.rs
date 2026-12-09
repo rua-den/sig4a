@@ -11,6 +11,10 @@ use cu_cleaner::{
     DEFAULT_MAX_FILES, PHASE_CLEANING,
 };
 use cu_cleaner::{scan_tree, Tree, TreeOptions, TreeProgress, DEFAULT_TREE_MAX_DIRS};
+use cu_cleaner::{
+    recycle_tree_with, tree_delete_protection, validate_tree_target, PathRecycler,
+    TreeDeleteOptions, TREE_DELETE_MAX_ITEMS,
+};
 use cu_core::cache::load_cache;
 use cu_core::config::{self, Config};
 use cu_core::fmt::effective_interval;
@@ -471,6 +475,9 @@ pub fn local_chat(
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Journal của lần xoá từ cây dung lượng, tách khỏi `cleaner_result.json` của artefact.
+const TREE_JOURNAL: &str = "cleaner_tree_result.json";
+
 /// Vòng đời của một phiên dọn: chỉ `Done` mới cho phép `cleaner_clean`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CleanPhase {
@@ -596,8 +603,9 @@ impl Default for DupsState {
     }
 }
 
-/// Trạng thái RAM của phần phân tích dung lượng (kiểu TreeSize). Chỉ đọc: không có đường xoá nào
-/// đi qua đây. Dùng lại `DupsPhase` vì vòng đời giống nhau (idle → scanning → done).
+/// Trạng thái RAM của phần phân tích dung lượng (kiểu TreeSize). Quét chỉ đọc; xoá chỉ đi qua
+/// `cleaner_tree_review` → `cleaner_tree_delete` (Thùng rác, ticket dùng một lần).
+/// Dùng lại `DupsPhase` vì vòng đời quét giống nhau (idle → scanning → done).
 #[derive(Debug)]
 pub struct TreeState {
     pub phase: DupsPhase,
@@ -607,6 +615,12 @@ pub struct TreeState {
     pub errors: Vec<String>,
     pub started_at: u64,
     pub elapsed_ms: u64,
+    /// Tăng mỗi lần quét hoặc xoá: ticket cũ không còn khớp.
+    seq: u64,
+    review: Option<TreeReview>,
+    pub deleting: bool,
+    pub outcomes: Vec<DeleteOutcome>,
+    pub interrupted: bool,
 }
 
 impl Default for TreeState {
@@ -619,12 +633,82 @@ impl Default for TreeState {
             errors: Vec::new(),
             started_at: 0,
             elapsed_ms: 0,
+            seq: 0,
+            review: None,
+            deleting: false,
+            outcomes: Vec::new(),
+            interrupted: false,
         }
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TreeReview {
+    ticket: String,
+    seq: u64,
+    ids: Vec<u32>,
+    bytes: u64,
+}
+
+/// Một thư mục đã được duyệt để đưa vào Thùng rác: id trong cây, đường dẫn dựng lại từ cây, dung lượng.
+struct TreeTarget {
+    id: u32,
+    path: PathBuf,
+    size: u64,
+}
+
+/// Kiểm tra lựa chọn trên cây hiện tại. Đường dẫn luôn dựng lại từ id, không nhận chuỗi từ UI.
+fn tree_selection(tree: &Tree, ids: &[Value], opts: &TreeDeleteOptions) -> Result<(Vec<u32>, Vec<TreeTarget>), String> {
+    if ids.is_empty() {
+        return Err("Chưa chọn thư mục nào.".into());
+    }
+    if ids.len() > TREE_DELETE_MAX_ITEMS {
+        return Err(format!("Chọn tối đa {TREE_DELETE_MAX_ITEMS} thư mục mỗi lần."));
+    }
+    let mut exact = ids
+        .iter()
+        .map(|v| v.as_u64().and_then(|i| u32::try_from(i).ok()))
+        .collect::<Option<Vec<u32>>>()
+        .ok_or("Lựa chọn không hợp lệ. Hãy chọn lại.")?;
+    exact.sort_unstable();
+    if exact.windows(2).any(|w| w[0] == w[1]) {
+        return Err("Lựa chọn không hợp lệ. Hãy chọn lại.".into());
+    }
+    let mut targets = Vec::with_capacity(exact.len());
+    for &id in &exact {
+        let node = tree.nodes.get(id as usize).ok_or("Mục không tồn tại. Hãy phân tích lại.")?;
+        if node.parent.is_none() {
+            return Err("Không thể xoá chính thư mục gốc đã phân tích.".into());
+        }
+        if !tree.is_attached(id) {
+            return Err("Mục đã bị xoá. Hãy chọn lại.".into());
+        }
+        let path = tree.path(id).ok_or("Mục không tồn tại. Hãy phân tích lại.")?;
+        validate_tree_target(&path, opts, &RealFs).map_err(|e| format!("Không được xoá: {e}"))?;
+        targets.push(TreeTarget { id, path, size: node.size });
+    }
+    for (i, a) in targets.iter().enumerate() {
+        if targets[i + 1..].iter().any(|b| path_contains(&a.path, &b.path) || path_contains(&b.path, &a.path)) {
+            return Err("Không chọn cùng lúc một thư mục và thư mục con của nó.".into());
+        }
+    }
+    Ok((exact, targets))
+}
+
 /// Tối đa số dòng con trả về cho một thư mục; phần còn lại gộp thành một dòng tổng.
 const TREE_MAX_ROWS: usize = 300;
+
+/// Debug/e2e: không bao giờ chạm đĩa. Release: luôn là Thùng rác, không có xoá vĩnh viễn từ cây.
+fn make_recycler() -> Box<dyn PathRecycler> {
+    #[cfg(any(debug_assertions, feature = "e2e"))]
+    {
+        Box::new(RecordingDeleter::new())
+    }
+    #[cfg(not(any(debug_assertions, feature = "e2e")))]
+    {
+        Box::new(cu_cleaner::ShellDeleter::default())
+    }
+}
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -679,6 +763,10 @@ impl Core {
             .and_then(|t| serde_json::from_str::<CleanRecord>(&t).ok());
         // Lần trước bị ngắt: báo cho UI, KHÔNG tự resume — cần sự đồng ý mới.
         let interrupted = last_run.as_ref().is_some_and(|r| r.phase == PHASE_CLEANING);
+        let tree_interrupted = fs::read_to_string(paths.data.join(TREE_JOURNAL))
+            .ok()
+            .and_then(|t| serde_json::from_str::<CleanRecord>(&t).ok())
+            .is_some_and(|r| r.phase == PHASE_CLEANING);
         Core {
             paths,
             home,
@@ -690,7 +778,7 @@ impl Core {
                 ..CleanerState::default()
             })),
             dups: Arc::new(Mutex::new(DupsState::default())),
-            tree: Arc::new(Mutex::new(TreeState::default())),
+            tree: Arc::new(Mutex::new(TreeState { interrupted: tree_interrupted, ..TreeState::default() })),
         }
     }
 
@@ -1289,7 +1377,13 @@ impl Core {
             if st.phase == DupsPhase::Scanning {
                 return json!({"ok": false, "error": "đang chạy"});
             }
+            if st.deleting {
+                return json!({"ok": false, "error": "Đang đưa thư mục vào Thùng rác"});
+            }
             st.phase = DupsPhase::Scanning;
+            st.seq += 1;
+            st.review = None;
+            st.outcomes.clear();
             st.roots = roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
             st.tree = None;
             st.errors.clear();
@@ -1369,7 +1463,120 @@ impl Core {
             "top_files": top,
             "errors": errors,
             "elapsed_ms": elapsed,
+            "seq": st.seq,
+            "deleting": st.deleting,
+            "interrupted": st.interrupted,
+            "outcomes": st.outcomes.iter().map(|o| json!({"id": o.id, "ok": o.ok, "err": o.err})).collect::<Vec<_>>(),
         })
+    }
+
+    /// Ranh giới xoá cho cây hiện tại: các root đã quét (canonical) + danh sách chặn cứng.
+    fn tree_delete_options(&self, tree: &Tree) -> TreeDeleteOptions {
+        let roots: Vec<PathBuf> = tree.roots.iter().filter_map(|&r| tree.path(r)).collect();
+        let mut app_dirs = vec![self.paths.data.clone()];
+        if let Some(dir) = self.tray_exe.parent() {
+            app_dirs.push(dir.to_path_buf());
+        }
+        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+            app_dirs.push(dir);
+        }
+        let (forbidden, keep) = tree_delete_protection(&roots, &self.home, &app_dirs);
+        TreeDeleteOptions { roots, forbidden, keep }
+    }
+
+    /// Bước 1/2: kiểm tra lựa chọn và cấp ticket. Không xoá gì.
+    pub fn cleaner_tree_review(&self, ids: &[Value]) -> Value {
+        let mut st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+        st.review = None;
+        if st.deleting {
+            return json!({"ok": false, "error": "Đang đưa thư mục vào Thùng rác"});
+        }
+        let Some(tree) = st.tree.clone().filter(|_| st.phase == DupsPhase::Done) else {
+            return json!({"ok": false, "error": "Chưa có kết quả phân tích"});
+        };
+        let opts = self.tree_delete_options(&tree);
+        match tree_selection(&tree, ids, &opts) {
+            Ok((ids, targets)) => {
+                let bytes = targets.iter().fold(0u64, |n, t| n.saturating_add(t.size));
+                let ticket = cu_cleaner::new_run_id();
+                let paths: Vec<Value> = targets
+                    .iter()
+                    .map(|t| json!({"id": t.id, "path": t.path.to_string_lossy(), "size": t.size}))
+                    .collect();
+                st.review = Some(TreeReview { ticket: ticket.clone(), seq: st.seq, ids, bytes });
+                json!({"ok": true, "ticket": ticket, "count": paths.len(), "bytes": bytes, "items": paths})
+            }
+            Err(error) => json!({"ok": false, "error": error}),
+        }
+    }
+
+    pub fn cleaner_tree_cancel_review(&self, ticket: &str) -> Value {
+        let mut st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+        if st.review.as_ref().is_some_and(|r| r.ticket == ticket) {
+            st.review = None;
+        }
+        Value::Bool(true)
+    }
+
+    /// Bước 2/2: chỉ chạy khi ids, số lượng và tổng dung lượng khớp đúng ticket vừa duyệt.
+    /// Ticket bị tiêu ngay cả khi lần gửi sai. Mỗi thư mục được kiểm tra lại ngay trước khi xoá.
+    pub fn cleaner_tree_delete(&self, ids: &[Value], ticket: &str, count: Option<u64>, bytes: Option<u64>) -> Value {
+        let (tree, opts, targets) = {
+            let mut st = self.tree.lock().unwrap_or_else(|e| e.into_inner());
+            let approved = st.review.take();
+            if st.deleting {
+                return json!({"ok": false, "error": "Đang đưa thư mục vào Thùng rác"});
+            }
+            let Some(tree) = st.tree.clone().filter(|_| st.phase == DupsPhase::Done) else {
+                return json!({"ok": false, "error": "Chưa có kết quả phân tích"});
+            };
+            let opts = self.tree_delete_options(&tree);
+            let (exact, targets) = match tree_selection(&tree, ids, &opts) {
+                Ok(v) => v,
+                Err(error) => return json!({"ok": false, "error": error}),
+            };
+            let total = targets.iter().fold(0u64, |n, t| n.saturating_add(t.size));
+            let current = TreeReview { ticket: ticket.into(), seq: st.seq, ids: exact, bytes: total };
+            if approved.as_ref() != Some(&current) || count != Some(targets.len() as u64) || bytes != Some(total) {
+                return json!({"ok": false, "error": "Xác nhận không còn hợp lệ. Hãy kiểm tra lại lựa chọn."});
+            }
+            st.deleting = true;
+            st.outcomes.clear();
+            (tree, opts, targets)
+        };
+        let state = Arc::clone(&self.tree);
+        let journal_path = self.paths.data.join(TREE_JOURNAL);
+        std::thread::spawn(move || {
+            let paths: Vec<PathBuf> = targets.iter().map(|t| t.path.clone()).collect();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let recycler = make_recycler();
+                recycle_tree_with(&paths, &opts, &RealFs, recycler.as_ref(), &FileJournal { path: journal_path })
+            }));
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            match result {
+                Ok(outcomes) => {
+                    let mut updated = (*tree).clone();
+                    for (t, o) in targets.iter().zip(&outcomes) {
+                        if o.ok {
+                            updated.detach(t.id);
+                        }
+                    }
+                    st.interrupted = outcomes.iter().any(|o| o.id.is_empty() && !o.ok);
+                    st.outcomes = outcomes;
+                    // Chỉ cập nhật nếu chưa có lần quét mới thay cây.
+                    if st.tree.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &tree)) {
+                        st.tree = Some(Arc::new(updated));
+                    }
+                }
+                Err(_) => {
+                    st.interrupted = true;
+                    st.outcomes = vec![DeleteOutcome { id: String::new(), ok: false, err: Some("xoá bị ngắt bất thường".into()) }];
+                }
+            }
+            st.seq += 1;
+            st.deleting = false;
+        });
+        json!({"ok": true})
     }
 
     /// Các dòng con của một thư mục (hoặc các root khi `id` là null), nặng nhất trước.
@@ -2257,6 +2464,105 @@ mod tests {
         assert_eq!(c.cleaner_tree_children(Some(u64::MAX))["ok"], false);
         // Chỉ đọc: không có gì bị xoá.
         assert!(big_file.exists());
+    }
+
+    fn wait_tree_deleted(c: &Core) -> Value {
+        let t = std::time::Instant::now();
+        loop {
+            let s = c.cleaner_tree_status();
+            if s["deleting"] == false {
+                return s;
+            }
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "timeout: {s}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn cleaner_tree_delete_requires_exact_one_time_review() {
+        let dir = sandbox();
+        let root = sandbox().join("sizetree");
+        fs::create_dir_all(root.join("big").join("inner")).unwrap();
+        fs::create_dir_all(root.join("small")).unwrap();
+        fs::write(root.join("big").join("inner").join("b.bin"), vec![0u8; 3000]).unwrap();
+        fs::write(root.join("small").join("s.bin"), vec![0u8; 100]).unwrap();
+        let c = core(&dir);
+
+        assert_eq!(c.cleaner_tree_review(&[json!(0)])["ok"], false, "chưa quét");
+        assert_eq!(c.cleaner_tree_scan(Some(&json!([root.to_string_lossy()])))["ok"], true);
+        wait_tree_done(&c);
+        let root_id = c.cleaner_tree_children(None)["rows"][0]["id"].as_u64().unwrap();
+        let kids = c.cleaner_tree_children(Some(root_id));
+        let big = kids["rows"][0]["id"].as_u64().unwrap();
+        let small = kids["rows"][1]["id"].as_u64().unwrap();
+        let inner = c.cleaner_tree_children(Some(big))["rows"][0]["id"].as_u64().unwrap();
+
+        // Gốc đã phân tích, cha + con cùng lúc, trùng id và id lạ đều bị từ chối.
+        assert_eq!(c.cleaner_tree_review(&[json!(root_id)])["ok"], false);
+        assert_eq!(c.cleaner_tree_review(&[json!(big), json!(inner)])["ok"], false);
+        assert_eq!(c.cleaner_tree_review(&[json!(big), json!(big)])["ok"], false);
+        assert_eq!(c.cleaner_tree_review(&[json!(u64::MAX)])["ok"], false);
+        assert_eq!(c.cleaner_tree_review(&[json!("x")])["ok"], false);
+
+        let r = c.cleaner_tree_review(&[json!(big)]);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["bytes"], 3000);
+        assert!(r["items"][0]["path"].as_str().unwrap().ends_with("big"));
+        let ticket = r["ticket"].as_str().unwrap().to_string();
+        // Sai số lượng: bị từ chối và ticket bị tiêu.
+        assert_eq!(c.cleaner_tree_delete(&[json!(big)], &ticket, Some(2), Some(3000))["ok"], false);
+        assert_eq!(c.cleaner_tree_delete(&[json!(big)], &ticket, Some(1), Some(3000))["ok"], false, "ticket đã bị tiêu");
+
+        // Ticket không dùng cho lựa chọn khác.
+        let t2 = c.cleaner_tree_review(&[json!(big)])["ticket"].as_str().unwrap().to_string();
+        assert_eq!(c.cleaner_tree_delete(&[json!(small)], &t2, Some(1), Some(100))["ok"], false);
+
+        let t3 = c.cleaner_tree_review(&[json!(big)])["ticket"].as_str().unwrap().to_string();
+        assert_eq!(c.cleaner_tree_delete(&[json!(big)], &t3, Some(1), Some(3000))["ok"], true);
+        let s = wait_tree_deleted(&c);
+        assert_eq!(s["outcomes"][0]["ok"], true, "{s}");
+        assert_eq!(s["total"], 100, "cây đã trừ dung lượng thư mục đã xoá");
+        assert_eq!(c.cleaner_tree_children(Some(root_id))["rows"].as_array().unwrap().len(), 1);
+        // Bản debug dùng RecordingDeleter: không có gì bị xoá thật.
+        assert!(root.join("big").join("inner").join("b.bin").exists());
+        let journal: CleanRecord =
+            serde_json::from_str(&fs::read_to_string(dir.join("data").join(TREE_JOURNAL)).unwrap()).unwrap();
+        assert_eq!(journal.phase, cu_cleaner::PHASE_DONE);
+        assert_eq!(journal.mode, Mode::Recycle);
+        // Mục đã xoá không thể duyệt lại.
+        assert_eq!(c.cleaner_tree_review(&[json!(big)])["ok"], false);
+    }
+
+    #[test]
+    fn cleaner_tree_delete_refuses_app_and_profile_folders() {
+        let dir = sandbox();
+        // Exe nằm ở sandbox riêng: thư mục chứa exe bị chặn toàn bộ, không được chứa `home`.
+        let exe_dir = sandbox();
+        fs::create_dir_all(dir.join("home")).unwrap();
+        let c = Core::new(Paths::with_root(dir.join("data")), dir.join("home"), exe_dir.join("claude-usage.exe"), false);
+        fs::create_dir_all(dir.join("data").join("sub")).unwrap();
+        fs::create_dir_all(dir.join("home").join("AppData").join("Local").join("cache")).unwrap();
+        fs::write(dir.join("home").join("AppData").join("Local").join("cache").join("x"), b"x").unwrap();
+        let roots = json!([dir.join("home").to_string_lossy(), dir.join("data").to_string_lossy()]);
+        assert_eq!(c.cleaner_tree_scan(Some(&roots))["ok"], true);
+        wait_tree_done(&c);
+        let find = |parent: u64, name: &str| -> u64 {
+            let rows = c.cleaner_tree_children(Some(parent))["rows"].as_array().unwrap().clone();
+            rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("{name}"))["id"].as_u64().unwrap()
+        };
+        let tops = c.cleaner_tree_children(None)["rows"].as_array().unwrap().clone();
+        let top = |suffix: &str| tops.iter().find(|r| r["name"].as_str().unwrap().ends_with(suffix)).unwrap()["id"].as_u64().unwrap();
+        let (home, data) = (top("home"), top("data"));
+        let sub = find(data, "sub");
+        let appdata = find(home, "AppData");
+        let local = find(appdata, "Local");
+        let cache = find(local, "cache");
+        for id in [sub, appdata, local] {
+            let r = c.cleaner_tree_review(&[json!(id)]);
+            assert_eq!(r["ok"], false, "{id}: {r}");
+        }
+        let r = c.cleaner_tree_review(&[json!(cache)]);
+        assert_eq!(r["ok"], true, "nội dung trong AppData\\Local được phép: {r}");
     }
 
     #[test]

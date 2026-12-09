@@ -28,6 +28,7 @@ mod model;
 mod recycle;
 mod scan;
 mod tree;
+mod tree_delete;
 
 pub use delete::{
     clean, clean_with, CleanRecord, DelErr, DeleteOutcome, Deleter, FileJournal, Journal,
@@ -49,6 +50,11 @@ pub use scan::{rule_matches_name, scan, validate_item_kind};
 pub use tree::{
     scan_tree, BigFile, Tree, TreeNode, TreeOptions, TreeProgress, DEFAULT_TREE_MAX_DIRS,
     TREE_TOP_FILES,
+};
+
+pub use tree_delete::{
+    recycle_tree_with, tree_delete_protection, validate_tree_target, PathRecycler,
+    TreeDeleteOptions, TREE_DELETE_MAX_ITEMS,
 };
 
 use std::path::{Path, PathBuf};

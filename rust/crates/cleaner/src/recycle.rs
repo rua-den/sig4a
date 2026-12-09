@@ -82,7 +82,19 @@ impl Deleter for ShellDeleter {
     ///
     /// Engine đã revalidate (root / forbidden / reparse / guard) trước khi gọi đến đây.
     fn delete(&self, item: &Item, _mode: Mode) -> Result<(), DelErr> {
-        if is_recycle_path_unsupported(&item.path) {
+        self.recycle_str(&item.path)
+    }
+}
+
+impl crate::tree_delete::PathRecycler for ShellDeleter {
+    fn recycle(&self, path: &std::path::Path) -> Result<(), DelErr> {
+        self.recycle_str(&path.to_string_lossy())
+    }
+}
+
+impl ShellDeleter {
+    fn recycle_str(&self, path: &str) -> Result<(), DelErr> {
+        if is_recycle_path_unsupported(path) {
             // Không gọi op, cũng KHÔNG đổi sang xoá vĩnh viễn: đổi mode ngầm có thể mất đồ.
             return Err(DelErr(
                 "đường dẫn quá dài, Thùng rác không hỗ trợ; dùng xoá vĩnh viễn".to_string(),
@@ -90,7 +102,7 @@ impl Deleter for ShellDeleter {
         }
 
         let op = ShellOp {
-            paths: vec![item.path.clone()],
+            paths: vec![path.to_string()],
             flags: RECYCLE_FLAGS,
             allow_undo: true,
         };

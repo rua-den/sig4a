@@ -143,6 +143,17 @@ impl Deleter for RecordingDeleter {
     }
 }
 
+impl crate::tree_delete::PathRecycler for RecordingDeleter {
+    fn recycle(&self, path: &Path) -> Result<(), DelErr> {
+        let id = path.to_string_lossy().into_owned();
+        self.calls.lock().map_err(|e| DelErr(e.to_string()))?.push((id.clone(), Mode::Recycle));
+        if self.fail_on.as_deref() == Some(id.as_str()) {
+            return Err(DelErr(format!("simulated failure for '{id}'")));
+        }
+        Ok(())
+    }
+}
+
 /// Real, long-path-aware permanent deletion. Never called by the tests in this crate.
 pub struct PermanentDeleter;
 

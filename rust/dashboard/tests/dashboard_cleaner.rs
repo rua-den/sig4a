@@ -123,6 +123,43 @@ check('there is no duplicate destruction API', dcleanMissing);
 applyDups({...ds,truncated:true,errors:['fixture budget']});
 check('duplicate truncation is explicit', $('dstatus').textContent.includes('Bị cắt') && $('dstatus').textContent.includes('fixture budget'));
 
+// Phân tích dung lượng: chọn thư mục con → xem lại → xác nhận → Thùng rác (RecordingDeleter trong e2e).
+$('clean-view-tree').click();
+setv('troots', FAKE_ROOTS, 'input');
+$('tscan').click();
+await waitFor(() => treePhase==='done' && $('ttree').querySelector('.trow[data-depth="0"]'), 15000);
+const rootRow=$('ttree').querySelector('.trow[data-depth="0"]');
+check('tree: analysed root cannot be picked and nothing is selected', !rootRow.querySelector('input') && $('trecyc').disabled);
+check('tree: server refuses the analysed root itself', (await api.cleaner_tree_review([+rootRow.dataset.id])).ok===false);
+rootRow.querySelector('[data-act="toggle"]').click();
+await waitFor(() => $('ttree').querySelector('.trow[data-depth="1"]'), 5000);
+const rowNamed = n => [...$('ttree').querySelectorAll('.trow[data-depth="1"]')].find(r=>r.querySelector('.tn').textContent===n);
+const pick = n => rowNamed(n).querySelector('[data-act="pick"]').click();
+const treeReviewReady = async () => {
+  $('trecyc').click();
+  await waitFor(() => !$('tree-review').hidden && !$('tree-confirm').disabled, 6000);
+  if($('tree-review').hidden||$('tree-confirm').disabled)throw Error('Tree review ticket did not become usable');
+};
+pick('dups');
+check('tree: selection count and size visible', $('ttotal').textContent.includes('1 thư mục') && $('ttotal').textContent.includes('2.0 MB') && !$('trecyc').disabled);
+await treeReviewReady();
+check('tree: review lists the full reviewed path', $('tree-review-paths').textContent.includes('faketree') &&
+  $('tree-review-paths').textContent.includes('dups') && $('tree-review-summary').textContent.includes('2097152 B'));
+$('tree-cancel').click();
+check('tree: cancel deletes nothing', $('tree-review').hidden && (await api.cleaner_tree_status()).outcomes.length===0);
+await treeReviewReady();
+pick('other');
+check('tree: changing selection invalidates the review', $('tree-review').hidden && (await api.cleaner_tree_status()).outcomes.length===0);
+pick('other');
+await treeReviewReady();
+const treeBefore=(await api.cleaner_tree_status()).total;
+$('tree-confirm').click();
+await waitFor(() => !treeDeleting && $('tresult').textContent.includes('Đã đưa vào Thùng rác: 1'), 10000);
+const ts=await api.cleaner_tree_status();
+check('tree: only the approved folder is recycled', ts.outcomes.length===1 && ts.outcomes[0].ok && /[\\/]dups$/.test(ts.outcomes[0].id));
+check('tree: sizes drop by the recycled folder', ts.total===treeBefore-2*(1<<20), `${treeBefore} -> ${ts.total}`);
+check('tree: selection cleared after recycling', $('ttotal').textContent.includes('0 thư mục') && $('trecyc').disabled);
+
 const dpr=devicePixelRatio;
 await api.set_rect(150,90,Math.round(420*dpr),Math.round(620*dpr));
 await sleep(300);

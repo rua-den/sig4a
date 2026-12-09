@@ -105,6 +105,14 @@ Phần **Cài đặt** tách **Widget**, **Cảnh báo** và **Hook CLI** khỏi
 
 Mục **File trùng (chỉ đọc)** chỉ lập báo cáo; không có nút xóa và không đưa file vào danh sách artefact đang chọn.
 
+Mục **Phân tích dung lượng** quét thư mục hoặc ổ bạn nhập và hiện cây theo dung lượng. Để dọn:
+
+1. Bung cây, tick các thư mục con muốn bỏ (tối đa 20 mỗi lần). Không chọn được chính thư mục gốc đã phân tích, và không chọn cùng lúc một thư mục với thư mục con của nó.
+2. Bấm **Đưa vào Thùng rác…**, kiểm tra danh sách đường dẫn đầy đủ và tổng dung lượng, rồi bấm **Xác nhận đưa vào Thùng rác**. Đổi lựa chọn, quét lại hoặc rời tab sẽ huỷ xác nhận.
+3. Chỉ có Thùng rác, không có xoá vĩnh viễn. Nếu Windows báo không thể đưa vào Thùng rác, hãy huỷ lời nhắc đó.
+
+Luôn bị chặn: `Windows`, `Program Files`, `ProgramData`, `Recovery`, `$Recycle.Bin` và các thư mục hệ thống khác trên mỗi ổ; thư mục dữ liệu và thư mục chứa exe của SIG4A; `AppData\Local\Microsoft`, `AppData\Roaming\Microsoft`, `AppData\Local\Packages`, `.ssh`, `.aws`, `.azure`, `.kube`, `.gnupg`. Thư mục hồ sơ người dùng, `C:\Users`, `AppData`, `AppData\Local`, `Desktop`, `Documents`, `Downloads`… không xoá được, nhưng thư mục con bên trong thì được. Junction và symlink không bao giờ được xoá hay đi theo.
+
 ## Kiểm thử trên Windows
 
 `rust/rust-toolchain.toml` dùng kênh stable với target `x86_64-pc-windows-msvc`. `ui.html` và `assets/icon.ico` ở gốc repo là tài nguyên được dashboard và build script sử dụng. Từ thư mục `rust/`, chạy toàn bộ workspace, không lọc theo tên test:

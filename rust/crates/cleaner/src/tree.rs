@@ -92,6 +92,46 @@ impl Tree {
         Some(out)
     }
 
+    /// Remove a non-root node after its folder was recycled: unlink it from its parent, subtract
+    /// its size and file count from every ancestor, and drop big files that lived under it.
+    /// Its node stays in `nodes` (ids stay stable) but is no longer reachable. Returns false for
+    /// roots, unknown ids and nodes already detached.
+    pub fn detach(&mut self, id: u32) -> bool {
+        let Some(node) = self.nodes.get(id as usize) else { return false };
+        let Some(parent) = node.parent else { return false };
+        let (size, files) = (node.size, node.total_files);
+        let Some(path) = self.path(id) else { return false };
+        let siblings = &mut self.nodes[parent as usize].children;
+        let Some(pos) = siblings.iter().position(|&c| c == id) else { return false };
+        siblings.remove(pos);
+        let mut cur = Some(parent);
+        while let Some(i) = cur {
+            let n = &mut self.nodes[i as usize];
+            n.size = n.size.saturating_sub(size);
+            n.total_files = n.total_files.saturating_sub(files);
+            cur = n.parent;
+        }
+        self.top_files.retain(|f| !path_contains(&path, Path::new(&f.path)));
+        true
+    }
+
+    /// True when `id` is still reachable from a root (not removed by [`Tree::detach`]).
+    pub fn is_attached(&self, id: u32) -> bool {
+        let mut cur = id;
+        loop {
+            let Some(node) = self.nodes.get(cur as usize) else { return false };
+            match node.parent {
+                None => return self.roots.contains(&cur),
+                Some(p) => {
+                    if !self.nodes.get(p as usize).is_some_and(|n| n.children.contains(&cur)) {
+                        return false;
+                    }
+                    cur = p;
+                }
+            }
+        }
+    }
+
     /// Child ids of `id`, or the roots when `None`, heaviest first (ties by name).
     pub fn children_by_size(&self, id: Option<u32>) -> Vec<u32> {
         let mut ids = match id {
@@ -517,6 +557,24 @@ mod tests {
         let t = scan_tree(&opts(&[r"D:\t"]), &m, &p);
         assert!(t.cancelled);
         assert_eq!(t.total(), 0);
+    }
+
+    #[test]
+    fn detach_subtracts_sizes_and_unlinks_the_branch() {
+        let m = sample();
+        let mut t = scan_tree(&opts(&[r"D:\t"]), &m, &TreeProgress::default());
+        let root = t.roots[0];
+        let a = t.children_by_size(Some(root))[0];
+        let deep = t.children_by_size(Some(a))[0];
+        assert!(!t.detach(root), "roots cannot be detached");
+        assert!(t.detach(deep));
+        assert!(!t.detach(deep), "second detach is a no-op");
+        assert!(!t.is_attached(deep) && t.is_attached(a));
+        assert_eq!(t.nodes[a as usize].size, 100);
+        assert_eq!(t.total(), 160);
+        assert_eq!(t.nodes[root as usize].total_files, 3);
+        let sizes: Vec<u64> = t.top_files.iter().map(|f| f.size).collect();
+        assert_eq!(sizes, [100, 50, 10], "big files under the branch are gone");
     }
 
     #[test]

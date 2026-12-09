@@ -13,9 +13,16 @@
 - Added a read-only "Phân tích dung lượng" tab under Dọn ổ: `rust/crates/cleaner/src/tree.rs` (parallel scan), `cleaner_tree_*` in `rust/dashboard/src/api.rs` and `main.rs`, UI in `ui.html`. It uses its own root input, not `cleaner_roots`, and applies no forbidden list because nothing can be deleted from it.
 - Verified: `cu-cleaner` tests (76) and dashboard unit tests (90) pass; `ui.html` scripts pass `node --check`. A release-build scan of `D:\src` took 57 s for 135.7 GB, 1.3 M files and 196 K directories.
 - Not verified: the new tab in a real WebView2 window (the WebView2 suites were not run), scans of a whole drive, and timing on `C:\`.
-- Not built: deleting from the tree. Proposed, awaiting approval: Recycle Bin only, hard-blocked system and app paths, two-step confirmation, re-validation right before deleting.
+- Not built: deleting from the tree. Built on 2026-12-10, see below.
 - The scanner covers only five artefact kinds (`bin`, `obj`, `.vs`, `node_modules`, `TestResults`), so it never reports caches, temp, models or databases. The new tab is for finding those.
 - Plan files moved from the repo root to `docs/plans/`. The renames are staged, nothing is committed.
+
+## Recycle from the size tree · 2026-12-10
+
+- Folders picked in the "Phân tích dung lượng" tree can be moved to the Recycle Bin. There is no permanent mode. Core logic is in `rust/crates/cleaner/src/tree_delete.rs`; `Tree::detach` in `tree.rs` updates sizes afterwards; the API is `cleaner_tree_review` / `cleaner_tree_cancel_review` / `cleaner_tree_delete` in `rust/dashboard/src/api.rs`. Journal: `cleaner_tree_result.json` in the data folder.
+- Safety: the UI sends only node ids, and the paths are rebuilt from the scanned tree. A one-time ticket binds the exact ids, count, total bytes and tree version. Each folder is re-validated just before recycling: it must still be a folder, have no reparse point in its path, sit strictly inside a scanned root, and be on a fixed drive. Two hard lists apply. `forbidden` subtrees (system folders on every scanned drive, Sig4a data/exe folders, `AppData\Local\Microsoft`, credential folders) block the folder and anything above it. `keep` folders (profile, `C:\Users`, `AppData\Local`, `Desktop`, `Downloads`…) cannot be deleted themselves but their subfolders can. At most 20 folders per run.
+- Verified: `cu-cleaner` and dashboard unit tests pass (new: 8 `tree_delete`, 1 `detach`, 2 API). `dashboard_cleaner` in a real WebView2 window passes 54/54, including 9 new tree checks, with `RecordingDeleter`, so no real deletion. `dashboard_ui` and `dashboard_responsive` pass. `dashboard_ui` fails only when its two GUI tests run in parallel, and passes with `--test-threads=1`.
+- Not verified: a real Recycle Bin run from a release build (`ShellDeleter`); very large folders that exceed the Recycle Bin size (Windows prompts and the user must cancel); paths longer than 260 characters, which are refused, not deleted.
 
 ## Next work
 
