@@ -95,7 +95,22 @@
         "Claude button on every repo/solution card: dropdown of profiles from cu_core::config::profiles(cfg) (fallback detect_profiles), remembers last profile per repo; opens a pane titled 'claude · <profile>' in the repo root.",
         "Start → new pane in Terminal grid; button reflects running state (Stop / Đi tới terminal). Hide-on-close while sessions alive; 'Thoát hẳn' confirmation."
       ],
-      "status": "in_progress"
+      "status": "done",
+      "known_gaps": [
+        "Start/Claude panes use -NoExit: 'running' lasts until the pane/shell closes, not until the command ends.",
+        "Running state tracked for Start commands only, not Claude panes.",
+        "Group add uses the project's primary command only.",
+        "Folder picker blocks the UI thread while open.",
+        "Tree fills when the scan finishes (counts stream live).",
+        "Not interactively tested yet: Alt+arrow focus, splitter drag, Ctrl+click URL, group chip run, tray re-show of hidden window, Telex IME."
+      ],
+      "config_keys": [
+        "terminal_layouts",
+        "workspace_roots",
+        "workspace_overrides",
+        "workspace_groups",
+        "workspace_claude_profile"
+      ]
     },
     {
       "id": "W-PORT-SETTINGS",

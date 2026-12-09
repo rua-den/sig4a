@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 const ROW_H: f32 = 30.0;
 const INDENT: f32 = 18.0;
-const PROJECT_RIGHT_W: f32 = 120.0;
+const PROJECT_RIGHT_W: f32 = 140.0;
 const REPO_RIGHT_W: f32 = 232.0;
 
 #[derive(Default)]
@@ -548,15 +548,18 @@ impl Workspace {
                         }
                         // Right: Claude split button, terminal, folder.
                         let right = Rect::from_min_max(egui::pos2(rect.right() - right_w, rect.top()), rect.max);
-                        ui.scope_builder(UiBuilder::new().max_rect(right).layout(Layout::left_to_right(Align::Center)), |ui| {
+                        ui.scope_builder(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)), |ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             ui.spacing_mut().button_padding = Vec2::new(8.0, 2.0);
                             let remembered = claude_map.get(&wd::pkey(&repo.path)).map(String::as_str);
                             let profiles_for_default = wd::claude_profiles(&cfg_snapshot, &home);
                             let def = wd::default_profile(&profiles_for_default, remembered).cloned();
                             let tip = format!("Mở Claude · {}", def.as_ref().map_or("default", |p| p.name.as_str()));
-                            if ui.add_sized([78.0, 22.0], egui::Button::new(RichText::new(format!("{} Claude", ph::SPARKLE)).color(accent))).on_hover_text(tip).clicked() {
-                                actions.push(W::Claude { repo: repo.path.clone(), profile: def.clone() });
+                            if ui.button(ph::FOLDER_OPEN).on_hover_text("Mở thư mục").clicked() {
+                                actions.push(W::OpenFolder(repo.path.clone()));
+                            }
+                            if ui.button(ph::TERMINAL).on_hover_text("Mở terminal ở đây").clicked() {
+                                actions.push(W::Terminal(repo.path.clone()));
                             }
                             ui.menu_button(ph::CARET_DOWN, |ui| {
                                 ui.set_min_width(190.0);
@@ -581,11 +584,8 @@ impl Workspace {
                                     ui.close();
                                 }
                             });
-                            if ui.button(ph::TERMINAL).on_hover_text("Mở terminal ở đây").clicked() {
-                                actions.push(W::Terminal(repo.path.clone()));
-                            }
-                            if ui.button(ph::FOLDER_OPEN).on_hover_text("Mở thư mục").clicked() {
-                                actions.push(W::OpenFolder(repo.path.clone()));
+                            if ui.add_sized([78.0, 22.0], egui::Button::new(RichText::new(format!("{} Claude", ph::SPARKLE)).color(accent))).on_hover_text(tip).clicked() {
+                                actions.push(W::Claude { repo: repo.path.clone(), profile: def.clone() });
                             }
                         });
                     }
@@ -614,31 +614,11 @@ impl Workspace {
                         }
                         resp.on_hover_text(project.path.display().to_string());
                         let right = Rect::from_min_max(egui::pos2(rect.right() - right_w, rect.top()), rect.max);
-                        ui.scope_builder(UiBuilder::new().max_rect(right).layout(Layout::left_to_right(Align::Center)), |ui| {
+                        ui.scope_builder(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)), |ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             ui.spacing_mut().button_padding = Vec2::new(8.0, 2.0);
                             let primary = cmds.iter().find(|c| c.primary).cloned();
                             let primary_running = primary.as_ref().and_then(|c| running.get(&c.key)).is_some();
-                            match &primary {
-                                Some(c) if primary_running => {
-                                    if ui.add_sized([60.0, 22.0], egui::Button::new(RichText::new(format!("{} Stop", ph::STOP)).color(theme::BAD))).on_hover_text("Dừng (Ctrl+C)").clicked() {
-                                        actions.push(W::Stop(c.key.clone()));
-                                    }
-                                    if ui.add_sized([28.0, 22.0], egui::Button::new(ph::TERMINAL_WINDOW)).on_hover_text("Đi tới terminal").clicked() {
-                                        actions.push(W::Goto(c.key.clone()));
-                                    }
-                                }
-                                Some(c) => {
-                                    let r = ui.add_sized([88.0, 22.0], egui::Button::new(RichText::new(format!("{} Start", ph::PLAY)).color(theme::OK))).on_hover_text(format!("{}\nShift+click: mở nền", c.line(shell_kind)));
-                                    if r.clicked() {
-                                        let background = ui.input(|i| i.modifiers.shift);
-                                        actions.push(W::Start { cmd: c.clone(), project: project.name.clone(), background });
-                                    }
-                                }
-                                None => {
-                                    ui.add_space(91.0);
-                                }
-                            }
                             ui.menu_button(ph::CARET_DOWN, |ui| {
                                 ui.set_min_width(220.0);
                                 let others: Vec<&RunCmd> = cmds.iter().filter(|c| !c.primary).collect();
@@ -700,6 +680,26 @@ impl Workspace {
                                     });
                                 }
                             });
+                            match &primary {
+                                Some(c) if primary_running => {
+                                    if ui.add_sized([28.0, 22.0], egui::Button::new(ph::TERMINAL_WINDOW)).on_hover_text("Đi tới terminal").clicked() {
+                                        actions.push(W::Goto(c.key.clone()));
+                                    }
+                                    if ui.add_sized([60.0, 22.0], egui::Button::new(RichText::new(format!("{} Stop", ph::STOP)).color(theme::BAD))).on_hover_text("Dừng (Ctrl+C)").clicked() {
+                                        actions.push(W::Stop(c.key.clone()));
+                                    }
+                                }
+                                Some(c) => {
+                                    let r = ui.add_sized([88.0, 22.0], egui::Button::new(RichText::new(format!("{} Start", ph::PLAY)).color(theme::OK))).on_hover_text(format!("{}\nShift+click: mở nền", c.line(shell_kind)));
+                                    if r.clicked() {
+                                        let background = ui.input(|i| i.modifiers.shift);
+                                        actions.push(W::Start { cmd: c.clone(), project: project.name.clone(), background });
+                                    }
+                                }
+                                None => {
+                                    ui.add_space(91.0);
+                                }
+                            }
                         });
                     }
                 }
