@@ -59,8 +59,8 @@ fn every_nav_item_opens_its_page() {
         assert_eq!(h.state().current_id(), *id, "clicking {title}");
         // The page body shows its own heading (a plain label) next to the nav row.
         let labels = h.query_all_by_label(title.as_str()).count();
-        assert!(labels >= 2 || matches!(*id, "workspace" | "terminal" | "live"), "page {title} did not render a heading ({labels} matches)");
-        if matches!(*id, "workspace" | "terminal" | "live") {
+        assert!(labels >= 2 || matches!(*id, "workspace" | "terminal" | "live" | "cleaner"), "page {title} did not render a heading ({labels} matches)");
+        if matches!(*id, "workspace" | "terminal" | "live" | "cleaner") {
             continue; // real pages, covered by their own tests
         }
         if *id != "overview" {
