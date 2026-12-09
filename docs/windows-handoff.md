@@ -1,4 +1,10 @@
-# Sig4a Windows status · 2026-11-29
+# Sig4a Windows status · 2026-12-10
+
+## Current release · 2.3.2
+
+- `main` is at 2.3.2 (commits `4b22be2` recycle from the size tree, `b133a33` version bump). The ZIP was built locally with `build.ps1` as `dist\sig4a-2.3.2-windows.zip` (44.9 MB) with the Live Translate helper. Both EXEs report version 2.3.2. The ZIP is a local artifact and is not in git.
+- No real deletion has been run from this release. The recycle-from-tree feature is included but has only been exercised with `RecordingDeleter` (debug/e2e builds).
+- Live Translate is unchanged since the 2026-11-29 status below.
 
 ## Verified on Windows
 
@@ -12,10 +18,9 @@
 
 - Added a read-only "Phân tích dung lượng" tab under Dọn ổ: `rust/crates/cleaner/src/tree.rs` (parallel scan), `cleaner_tree_*` in `rust/dashboard/src/api.rs` and `main.rs`, UI in `ui.html`. It uses its own root input, not `cleaner_roots`, and applies no forbidden list because nothing can be deleted from it.
 - Verified: `cu-cleaner` tests (76) and dashboard unit tests (90) pass; `ui.html` scripts pass `node --check`. A release-build scan of `D:\src` took 57 s for 135.7 GB, 1.3 M files and 196 K directories.
-- Not verified: the new tab in a real WebView2 window (the WebView2 suites were not run), scans of a whole drive, and timing on `C:\`.
-- Not built: deleting from the tree. Built on 2026-12-10, see below.
+- Not verified: scans of a whole drive and timing on `C:\`. The tab itself was verified in a real WebView2 window on 2026-12-10 (`dashboard_cleaner`).
 - The scanner covers only five artefact kinds (`bin`, `obj`, `.vs`, `node_modules`, `TestResults`), so it never reports caches, temp, models or databases. The new tab is for finding those.
-- Plan files moved from the repo root to `docs/plans/`. The renames are staged, nothing is committed.
+- Plan files moved from the repo root to `docs/plans/` (committed in `d8ca598`).
 
 ## Recycle from the size tree · 2026-12-10
 
@@ -25,6 +30,13 @@
 - Not verified: a real Recycle Bin run from a release build (`ShellDeleter`); very large folders that exceed the Recycle Bin size (Windows prompts and the user must cancel); paths longer than 260 characters, which are refused, not deleted.
 
 ## Next work
+
+Disk cleanup:
+
+1. Run one real Recycle Bin pass from a release build on a disposable folder: confirm it lands in the Recycle Bin, the tree sizes update and `cleaner_tree_result.json` ends in phase `done`.
+2. Time a whole-drive scan of `C:\` and check memory use with the 5 M directory budget.
+
+Live Translate (deferred):
 
 1. Measure English recognition errors against a held-out, annotated set of clips. Separate ASR mistakes from translation mistakes, and test physical microphone and playback devices separately.
 2. Measure cold and warm end-to-end latency against manually annotated speech-end timestamps. Record skipped captions and accuracy alongside the latency. Keep the broader acceptance gates in `docs/plans/plan-live-translate.json` open until tested.
