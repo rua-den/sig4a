@@ -50,6 +50,8 @@ pub struct Controller {
     window: NativeWindow,
     snapshot: Arc<Value>,
     taken: Option<Instant>,
+    #[cfg(test)]
+    visible_override: Option<bool>,
 }
 
 impl Controller {
@@ -71,7 +73,14 @@ impl Controller {
             #[cfg(any(debug_assertions, feature = "e2e"))]
             e2e_out: None,
         };
-        Controller { app, window, snapshot: Arc::new(Value::Null), taken: None }
+        Controller {
+            app,
+            window,
+            snapshot: Arc::new(Value::Null),
+            taken: None,
+            #[cfg(test)]
+            visible_override: None,
+        }
     }
 
     /// Native window handle (0 in tests).
@@ -122,5 +131,40 @@ impl Controller {
         let ok = self.app.core.save(&patch) == json!(true);
         self.refresh();
         ok
+    }
+
+    /// The dashboard window is shown and not minimized (what the Live lease requires). Tests have no HWND.
+    pub fn window_visible(&self) -> bool {
+        #[cfg(test)]
+        if let Some(v) = self.visible_override {
+            return v;
+        }
+        self.window.hwnd == 0 || win::visible_live_window(self.window.hwnd)
+    }
+
+    /// What the WebView event loop does on every pass for Live: lease check, helper messages, installer progress.
+    /// Returns `true` while a helper worker runs (the caller keeps waking up to drain it).
+    pub fn pump_live(&mut self) -> bool {
+        let now = Instant::now();
+        self.app.check_live_lease(now);
+        self.app.live.tick(now);
+        self.app.model_setup.state();
+        self.app.live.active_worker()
+    }
+
+    /// Reap the helper and the installer (process is closing).
+    pub fn shutdown_live(&mut self) {
+        self.app.live.close();
+        self.app.model_setup.view_lost();
+    }
+
+    #[cfg(test)]
+    pub fn set_visible_for_test(&mut self, visible: bool) {
+        self.visible_override = Some(visible);
+    }
+
+    #[cfg(test)]
+    pub fn live_page_token(&self) -> Option<String> {
+        self.app.live_page.clone()
     }
 }

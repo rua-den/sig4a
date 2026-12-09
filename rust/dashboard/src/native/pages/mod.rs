@@ -7,6 +7,9 @@ use super::theme::Theme;
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
+mod cleaner;
+mod disk;
+mod live;
 mod overview;
 mod placeholder;
 mod terminal;
@@ -93,6 +96,10 @@ pub trait Page {
         true
     }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PageCx);
+    /// The page was deselected, or the window is hiding/closing: release anything held for the page (Live stops capture).
+    fn on_leave(&mut self, _cx: &mut PageCx) {}
+    /// Window shown (`true`) or hidden/minimized (`false`) while this page is the selected one. Runs even when no frame is drawn.
+    fn on_visibility(&mut self, _visible: bool, _cx: &mut PageCx) {}
 }
 
 /// Sidebar order. One line per page.
@@ -107,8 +114,8 @@ pub fn registry() -> Vec<Box<dyn Page>> {
         Box::new(tools::Grammar::default()),
         Box::new(tools::Translation::default()),
         Box::new(tools::Ocr::default()),
-        Box::new(Placeholder::new("live", "Live Translate", ph::SUBTITLES)),
-        Box::new(Placeholder::new("cleaner", "Dọn ổ", ph::BROOM)),
+        Box::new(live::Live::new()),
+        Box::new(cleaner::Cleaner::default()),
         Box::new(Placeholder::new("localai", "Local AI", ph::CPU)),
         Box::new(Placeholder::new("settings", "Cài đặt", ph::GEAR_SIX)),
     ]
