@@ -557,6 +557,15 @@ impl Page for Settings {
         ph::GEAR_SIX
     }
 
+    /// Leaving the page (or hiding the window) flushes a pending widget autosave and drops a running Quick Check.
+    fn on_leave(&mut self, cx: &mut PageCx) {
+        if self.autosave_at.is_some() {
+            self.save(cx, true);
+        }
+        self.qc.cancel();
+        self.shortcuts.recording = None;
+    }
+
     fn ui(&mut self, ui: &mut Ui, cx: &mut PageCx) {
         let state = cx.state();
         self.sync(&state);
