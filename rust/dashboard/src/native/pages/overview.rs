@@ -232,6 +232,34 @@ fn section(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
+/// One row of `ui.available_width()` with `left` at the start and `right` at the end (painted, so it never
+/// grabs more than its row the way a nested right-to-left layout can).
+fn split_row(ui: &mut egui::Ui, left: (&str, FontId, Color32), right: Option<(&str, FontId, Color32, Option<Color32>)>) {
+    let p = ui.painter();
+    let lg = p.layout_no_wrap(left.0.to_owned(), left.1, left.2);
+    let rg = right.as_ref().map(|r| p.layout_no_wrap(r.0.to_owned(), r.1.clone(), r.2));
+    let h = lg.size().y.max(rg.as_ref().map_or(0.0, |g| g.size().y)) + 2.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    let p = ui.painter();
+    p.galley(egui::pos2(rect.left(), rect.center().y - lg.size().y / 2.0), lg, left.2);
+    if let (Some(g), Some(r)) = (rg, right) {
+        let pos = egui::pos2(rect.right() - g.size().x, rect.center().y - g.size().y / 2.0);
+        if let Some(bg) = r.3 {
+            p.rect_filled(Rect::from_min_size(pos, g.size()).expand2(Vec2::new(4.0, 1.0)), 3.0, bg);
+        }
+        p.galley(pos, g, r.2);
+    }
+}
+
+/// A fixed-width, top-down cell inside a horizontal row.
+fn cell<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(Vec2::new(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(w);
+        add(ui)
+    })
+    .inner
+}
+
 fn meter(ui: &mut egui::Ui, label: &str, pct: Option<f64>, reset_iso: Option<&str>, row: &UsageRow, now: f64) {
     let (tone, band) = match pct {
         None => (theme::DIM, "Chưa có số"),
@@ -240,13 +268,9 @@ fn meter(ui: &mut egui::Ui, label: &str, pct: Option<f64>, reset_iso: Option<&st
         Some(_) => (theme::OK, "Trong hạn"),
     };
     ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(label).small().color(theme::DIM));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let value = pct.map_or("—".to_owned(), |p| format!("{}%", p.round() as i64));
-                ui.label(RichText::new(value).size(15.0).strong().color(tone));
-            });
-        });
+        ui.set_width(ui.available_width());
+        let value = pct.map_or("—".to_owned(), |p| format!("{}%", p.round() as i64));
+        split_row(ui, (label, FontId::proportional(11.0), theme::DIM), Some((&value, FontId::proportional(15.0), tone, None)));
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
         ui.painter().rect_filled(rect, 5.0, theme::TRACK);
         if let Some(p) = pct {
@@ -268,22 +292,18 @@ fn quota_card(ui: &mut egui::Ui, row: &UsageRow, theme: &Theme, now: f64) {
         .inner_margin(9.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&row.name).strong().color(theme::FG));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let c = row.attention.color(theme);
-                    ui.label(RichText::new(row.attention.label()).size(10.0).color(c).background_color(c.lerp_to_gamma(theme::BG, 0.87)));
-                });
-            });
+            let c = row.attention.color(theme);
+            split_row(
+                ui,
+                (&row.name, FontId::proportional(13.5), theme::FG),
+                Some((row.attention.label(), FontId::proportional(10.0), c, Some(c.lerp_to_gamma(theme::BG, 0.87)))),
+            );
             ui.add_space(4.0);
             let half = ((ui.available_width() - 12.0) / 2.0).max(1.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 for (label, pct, reset) in [("5 giờ", row.five, &row.five_reset), ("7 ngày", row.week, &row.week_reset)] {
-                    ui.allocate_ui(Vec2::new(half, 0.0), |ui| {
-                        ui.set_width(half);
-                        meter(ui, label, pct, reset.as_deref(), row, now);
-                    });
+                    cell(ui, half, |ui| meter(ui, label, pct, reset.as_deref(), row, now));
                 }
             });
             ui.separator();
@@ -370,10 +390,7 @@ impl Page for Overview {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     for row in chunk {
-                        ui.allocate_ui(Vec2::new(w, 0.0), |ui| {
-                            ui.set_width(w);
-                            quota_card(ui, row, &theme, now);
-                        });
+                        cell(ui, w, |ui| quota_card(ui, row, &theme, now));
                     }
                 });
             }

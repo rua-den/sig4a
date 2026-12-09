@@ -13,7 +13,9 @@
     "terminal_lifetime": "Running terminals survive closing the dashboard window (owner choice). While any session is alive, close = hide window; tray 'Mở Tool Box' re-shows it with scrollback intact. 'Thoát hẳn' asks before killing live sessions.",
     "shell": "Owner delegated: pwsh.exe (PowerShell 7) when on PATH, else powershell.exe; -NoLogo, profile kept. Per-pane override: pwsh | powershell | cmd | Git Bash (if installed).",
     "worktrees": "Show worktree copies, grouped under their main repo and collapsed by default (owner choice).",
-    "claude_profile_button": "Owner request 2026-12-10: every solution/repo card gets a 'Claude' button: pick a Claude Code profile and open a terminal pane in that folder running `claude` with that profile."
+    "claude_profile_button": "Owner request 2026-12-10: every solution/repo card gets a 'Claude' button: pick a Claude Code profile and open a terminal pane in that folder running `claude` with that profile.",
+    "navigation": "Owner 2026-12-10: vertical sidebar with the feature list on the left, page content on the right (collapsible to icons, state saved as dashboard_nav_collapsed). Not a top tab bar.",
+    "renderer": "eframe glow (OpenGL). wgpu-hal 30.0.2 does not build on Windows with the published gpu-allocator; revisit later. Risk: software-only OpenGL 1.1 (some RDP/VM) cannot open the window; failure is reported via message box + events.log."
   },
   "review_findings": [
     "tao (current) and winit (eframe) cannot both own an event loop in one process: during migration main() picks one at startup (`--native` flag, later default). No mixing in one window.",
@@ -46,7 +48,8 @@
         "Shell detection: pwsh on PATH → powershell.exe; cmd; Git Bash via registry/standard paths.",
         "egui TerminalView widget: monospace grid render (cell colors, bold, inverse, cursor), resize → PTY resize, keyboard input mapping (incl. arrows, Ctrl+C/V with Shift for copy/paste, Enter, Tab, Esc), mouse selection + copy, wheel scrollback (10k), clickable http(s) links (callback).",
         "Tests: spawn `cmd /c echo` and assert output in grid; job kill leaves no child; key mapping unit tests."
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "W-SCAN",
@@ -61,7 +64,8 @@
         "Worktree grouping: .git file → gitdir → main repo; .claude/worktrees/* and .worktrees/* grouped under parent.",
         "Claude launch helper: fn claude_command(repo_path, profile: Option<&Path>) -> Command (program `claude`, env CLAUDE_CONFIG_DIR set for non-default profiles, unset/omitted for default ~/.claude).",
         "Fixture tree under crates/workspace/tests/fixtures + tests for every detector and grouping. No process spawning, no UI."
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "W-SHELL",
@@ -77,7 +81,8 @@
         "Controller seam: extract App::call's dependency on tao Window into a WindowOps trait so native pages can call backend fns.",
         "Single-instance + 'show' activation that tray can hit; hide-on-close hook (used later when terminals are alive).",
         "Vietnamese IME (Telex) check in a TextEdit; record result. egui_kittest smoke test for nav."
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "W-INTEGRATE",
@@ -89,7 +94,8 @@
         "Workspace page: roots list (text input + rfd folder picker), scan with progress, tree Root→Repo→Projects, worktree groups collapsed, filter/search, project cards with ▶ Start (primary) + ▾ other commands, 'Mở terminal ở đây', 'Mở thư mục', per-project overrides, pinned 'Start nhóm'.",
         "Claude button on every repo/solution card: dropdown of profiles from cu_core::config::profiles(cfg) (fallback detect_profiles), remembers last profile per repo; opens a pane titled 'claude · <profile>' in the repo root.",
         "Start → new pane in Terminal grid; button reflects running state (Stop / Đi tới terminal). Hide-on-close while sessions alive; 'Thoát hẳn' confirmation."
-      ]
+      ],
+      "status": "in_progress"
     },
     {
       "id": "W-PORT-SETTINGS",
@@ -167,14 +173,50 @@
     "theme": "From ui.html :root — bg #0a0a0a, panel #141414, line #303030, fg #f6eee8, dim #ae9b91, accent #fab283 (Cam; Xanh/Tím from ui.html accent picker), ok #8fd694, warn #f5c26b, bad #ef7180, sel #2a201b. Font: Cascadia Mono → Consolas fallback (as ui.html), 13 px."
   },
   "part_c_detectors_reference": [
-    {"type": ".NET", "markers": "*.sln, *.slnx, *.csproj", "buttons": "Run per runnable project (Web SDK / Exe), `dotnet run --project`, launch-profile dropdown; Build/Test/Watch on the solution."},
-    {"type": "Angular", "markers": "angular.json", "buttons": "Start (package.json start, usually ng serve) per application; skip libraries; Install if node_modules missing."},
-    {"type": "Node", "markers": "package.json", "buttons": "dev/start/serve/build/test via lockfile package manager."},
-    {"type": "Python", "markers": "pyproject.toml, requirements.txt, manage.py", "buttons": "uv/poetry/.venv; scripts, runserver, uvicorn guess; else only 'Mở terminal ở đây' + custom command."},
-    {"type": "Rust", "markers": "Cargo.toml", "buttons": "cargo run -p <bin>; Build/Test."},
-    {"type": "Docker Compose", "markers": "docker-compose*.yml, compose*.yml", "buttons": "Up/Down."},
-    {"type": "Go", "markers": "go.mod", "buttons": "go run per main package; Test."}
+    {
+      "type": ".NET",
+      "markers": "*.sln, *.slnx, *.csproj",
+      "buttons": "Run per runnable project (Web SDK / Exe), `dotnet run --project`, launch-profile dropdown; Build/Test/Watch on the solution."
+    },
+    {
+      "type": "Angular",
+      "markers": "angular.json",
+      "buttons": "Start (package.json start, usually ng serve) per application; skip libraries; Install if node_modules missing."
+    },
+    {
+      "type": "Node",
+      "markers": "package.json",
+      "buttons": "dev/start/serve/build/test via lockfile package manager."
+    },
+    {
+      "type": "Python",
+      "markers": "pyproject.toml, requirements.txt, manage.py",
+      "buttons": "uv/poetry/.venv; scripts, runserver, uvicorn guess; else only 'Mở terminal ở đây' + custom command."
+    },
+    {
+      "type": "Rust",
+      "markers": "Cargo.toml",
+      "buttons": "cargo run -p <bin>; Build/Test."
+    },
+    {
+      "type": "Docker Compose",
+      "markers": "docker-compose*.yml, compose*.yml",
+      "buttons": "Up/Down."
+    },
+    {
+      "type": "Go",
+      "markers": "go.mod",
+      "buttons": "go run per main package; Test."
+    }
   ],
   "safety": "Detection reads marker files only (bounded size). Nothing runs until clicked; command shown before run; no auto npm install. Scan results store paths only. Claude profiles: only directory paths are used; credentials are never read.",
-  "test_fixtures": "Synthetic fixture trees in the repo. Owner folders D:\\stu\\repo and D:\\src are used only for manual validation and never committed."
+  "test_fixtures": "Synthetic fixture trees in the repo. Owner folders D:\\stu\\repo and D:\\src are used only for manual validation and never committed.",
+  "measurements": {
+    "2026-12-10 release, 12 s after start": {
+      "native_working_set_mb": 92.5,
+      "native_private_mb": 49.7,
+      "webview_total_working_set_mb": 375.6,
+      "webview_total_private_mb": 183.3
+    }
+  }
 }

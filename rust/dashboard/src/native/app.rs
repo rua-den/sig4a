@@ -15,12 +15,17 @@ pub struct NativeApp {
     current: usize,
     toasts: Toasts,
     navigate_to: Option<String>,
+    nav_collapsed: bool,
 }
+
+/// Config key for the sidebar's collapsed state.
+const NAV_COLLAPSED_KEY: &str = "dashboard_nav_collapsed";
 
 impl NativeApp {
     pub fn new(mut controller: Controller) -> Self {
         controller.refresh();
         let accent = Accent::from_config(controller.config());
+        let nav_collapsed = controller.config().get(NAV_COLLAPSED_KEY).and_then(serde_json::Value::as_bool).unwrap_or(false);
         NativeApp {
             hide_on_close: false,
             controller,
@@ -29,6 +34,7 @@ impl NativeApp {
             current: 0,
             toasts: Toasts::default(),
             navigate_to: None,
+            nav_collapsed,
         }
     }
 
@@ -128,15 +134,22 @@ impl NativeApp {
                 });
             });
 
-        let mut clicked = None;
-        egui::Panel::top("nav")
+        let mut nav_out = nav::Out::default();
+        let collapsed = self.nav_collapsed;
+        egui::Panel::left("nav")
+            .exact_size(if collapsed { nav::WIDTH_COLLAPSED } else { nav::WIDTH })
+            .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(theme::BG).stroke(egui::Stroke::new(1.0, theme::LINE)).inner_margin(egui::Margin::symmetric(10, 0)))
+            .frame(egui::Frame::new().fill(theme::BG).stroke(egui::Stroke::new(1.0, theme::LINE)))
             .show(ui, |ui| {
-                clicked = nav::show(ui, &theme, &self.pages, self.current);
+                nav_out = nav::show(ui, &theme, &self.pages, self.current, collapsed);
             });
-        if let Some(i) = clicked {
+        if let Some(i) = nav_out.clicked {
             self.current = i;
+        }
+        if nav_out.toggle_collapse {
+            self.nav_collapsed = !self.nav_collapsed;
+            self.controller.save_config(serde_json::json!({ NAV_COLLAPSED_KEY: self.nav_collapsed }));
         }
 
         let NativeApp { pages, controller, toasts, navigate_to, current, .. } = self;
