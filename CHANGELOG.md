@@ -1,6 +1,6 @@
 # Change report
 
-## Chưa phát hành
+## 2.3.2 — 2026-12-10
 
 - Dashboard Kane's Tool Box với giao diện mặc định đen–cam, đổi màu từ thanh tiêu đề và điều hướng theo công cụ.
 - Grammar, Translation và OCR qua Local AI. Phím tắt OCR mở thẳng bộ chọn vùng, sau đó hiện kết quả và bản dịch tiếng Việt ngay trong popup gần vùng chụp.
