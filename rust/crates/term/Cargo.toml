@@ -7,7 +7,7 @@ description = "ConPTY terminal sessions (alacritty_terminal) + egui terminal wid
 [dependencies]
 alacritty_terminal = "=0.26.0"
 egui = "=0.38.0"
-windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_System_Registry"] }
 
 [dev-dependencies]
 tempfile = "=3.20.0"
