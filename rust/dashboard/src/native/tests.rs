@@ -60,7 +60,7 @@ fn every_nav_item_opens_its_page() {
         // The page body shows its own heading (a plain label) next to the nav row.
         let labels = h.query_all_by_label(title.as_str()).count();
         assert!(labels >= 2 || matches!(*id, "workspace" | "terminal"), "page {title} did not render a heading ({labels} matches)");
-        if matches!(*id, "workspace" | "terminal") {
+        if matches!(*id, "workspace" | "terminal" | "localai" | "settings") {
             continue; // real pages, covered by their own tests
         }
         if *id != "overview" {
