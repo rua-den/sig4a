@@ -232,22 +232,22 @@ fn section(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
-/// One row of `ui.available_width()` with `left` at the start and `right` at the end (painted, so it never
-/// grabs more than its row the way a nested right-to-left layout can).
+/// One row of `ui.available_width()` with `left` at the start and `right` at the end. Uses real labels placed
+/// with `ui.put` (accessible, testable) instead of a nested right-to-left layout, which can grab more than its row.
 fn split_row(ui: &mut egui::Ui, left: (&str, FontId, Color32), right: Option<(&str, FontId, Color32, Option<Color32>)>) {
-    let p = ui.painter();
-    let lg = p.layout_no_wrap(left.0.to_owned(), left.1, left.2);
-    let rg = right.as_ref().map(|r| p.layout_no_wrap(r.0.to_owned(), r.1.clone(), r.2));
-    let h = lg.size().y.max(rg.as_ref().map_or(0.0, |g| g.size().y)) + 2.0;
+    let measure = |text: &str, font: &FontId| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size() + Vec2::new(1.0, 0.0);
+    let ls = measure(left.0, &left.1);
+    let rs = right.as_ref().map_or(Vec2::ZERO, |r| measure(r.0, &r.1));
+    let h = ls.y.max(rs.y) + 2.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-    let p = ui.painter();
-    p.galley(egui::pos2(rect.left(), rect.center().y - lg.size().y / 2.0), lg, left.2);
-    if let (Some(g), Some(r)) = (rg, right) {
-        let pos = egui::pos2(rect.right() - g.size().x, rect.center().y - g.size().y / 2.0);
-        if let Some(bg) = r.3 {
-            p.rect_filled(Rect::from_min_size(pos, g.size()).expand2(Vec2::new(4.0, 1.0)), 3.0, bg);
+    let lrect = Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - ls.y / 2.0), ls);
+    ui.put(lrect, egui::Label::new(RichText::new(left.0).font(left.1).color(left.2)).selectable(false));
+    if let Some((text, font, color, bg)) = right {
+        let rrect = Rect::from_min_size(egui::pos2(rect.right() - rs.x, rect.center().y - rs.y / 2.0), rs);
+        if let Some(bg) = bg {
+            ui.painter().rect_filled(rrect.expand2(Vec2::new(4.0, 1.0)), 3.0, bg);
         }
-        p.galley(pos, g, r.2);
+        ui.put(rrect, egui::Label::new(RichText::new(text).font(font).color(color)).selectable(false));
     }
 }
 
