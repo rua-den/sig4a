@@ -2,13 +2,15 @@
 
 use super::controller::Controller;
 use super::pages::{self, Page, PageCx, Toasts};
+use super::term_state::TermState;
 use super::theme::{self, Accent, Theme};
 use super::{instance, nav, titlebar};
 use egui::{Align2, RichText};
 
 pub struct NativeApp {
-    /// Close request hides the window instead of exiting (later: while terminals are alive).
+    /// Close request hides the window instead of exiting. Forced on while terminal sessions are alive.
     pub hide_on_close: bool,
+    term: TermState,
     controller: Controller,
     theme: Theme,
     pages: Vec<Box<dyn Page>>,
@@ -28,6 +30,7 @@ impl NativeApp {
         let nav_collapsed = controller.config().get(NAV_COLLAPSED_KEY).and_then(serde_json::Value::as_bool).unwrap_or(false);
         NativeApp {
             hide_on_close: false,
+            term: TermState::new(),
             controller,
             theme: Theme::new(accent),
             pages: pages::registry(),
@@ -36,6 +39,16 @@ impl NativeApp {
             navigate_to: None,
             nav_collapsed,
         }
+    }
+
+    #[cfg(test)]
+    pub fn term_mut(&mut self) -> &mut TermState {
+        &mut self.term
+    }
+
+    /// Close hides the window while terminals run (they survive), unless the user chose "Thoát hẳn".
+    pub fn hides_on_close(&self) -> bool {
+        !self.term.quit && (self.hide_on_close || self.term.alive_count() > 0)
     }
 
     pub fn theme(&self) -> &Theme {
@@ -78,7 +91,7 @@ impl NativeApp {
     }
 
     fn request_close(&self, ctx: &egui::Context) {
-        if self.hide_on_close {
+        if self.hides_on_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -89,10 +102,11 @@ impl NativeApp {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.controller.tick();
+        self.term.bind_ctx(&ctx);
         ctx.request_repaint_after(super::controller::SNAPSHOT_MAX_AGE);
 
         let (maximized, close_requested) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().close_requested()));
-        if close_requested && self.hide_on_close {
+        if close_requested && self.hides_on_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
@@ -152,13 +166,20 @@ impl NativeApp {
             self.controller.save_config(serde_json::json!({ NAV_COLLAPSED_KEY: self.nav_collapsed }));
         }
 
-        let NativeApp { pages, controller, toasts, navigate_to, current, .. } = self;
+        let NativeApp { pages, controller, toasts, navigate_to, current, term, .. } = self;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(18, 14))).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let mut cx = PageCx { ctx: &ctx, theme: &theme, controller, navigate_to, toasts };
-                pages[*current].ui(ui, &mut cx);
-            });
+            let mut cx = PageCx { ctx: &ctx, theme: &theme, controller, term, navigate_to, toasts };
+            let page = &mut pages[*current];
+            if page.scrolls() {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| page.ui(ui, &mut cx));
+            } else {
+                page.ui(ui, &mut cx);
+            }
         });
+        if self.term.quit {
+            self.term.kill_all();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if let Some(id) = self.navigate_to.take() {
             self.select(&id);
         }

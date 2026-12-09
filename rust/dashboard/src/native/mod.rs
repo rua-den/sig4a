@@ -11,8 +11,10 @@ mod fonts;
 mod instance;
 mod nav;
 mod pages;
+mod term_state;
 mod theme;
 mod titlebar;
+mod workspace_data;
 
 #[cfg(test)]
 mod tests;
@@ -82,7 +84,7 @@ pub fn run(paths: Paths) {
             let hwnd = hwnd_of(cc);
             let mut app = NativeApp::new(Controller::new(core, NativeWindow { hwnd }));
             app.theme().apply(&cc.egui_ctx);
-            // Manual test hook for the hide-on-close path (terminals will set the flag themselves later).
+            // Manual test hook for the hide-on-close path (alive terminals force it on anyway).
             app.hide_on_close = std::env::var_os("CU_NATIVE_HIDE_ON_CLOSE").is_some();
             if open_live {
                 app.select("live");

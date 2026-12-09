@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 cu-cleaner = { path = "../crates/cleaner" }
 cu-core = { path = "../crates/core" }
+cu-term = { path = "../crates/term" }
+cu-workspace = { path = "../crates/workspace" }
 httparse = "=1.10.1"
 harper-core = "=0.51.0"
 serde = "=1.0.229"

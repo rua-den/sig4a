@@ -578,6 +578,8 @@ version = "2.3.2"
 dependencies = [
  "cu-cleaner",
  "cu-core",
+ "cu-term",
+ "cu-workspace",
  "eframe",
  "egui",
  "egui-phosphor",

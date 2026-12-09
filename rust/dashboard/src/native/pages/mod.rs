@@ -2,12 +2,15 @@
 //! here and add ONE `Box::new(...)` line to [`registry`] (replacing the placeholder with the same `id`).
 
 use super::controller::Controller;
+use super::term_state::TermState;
 use super::theme::Theme;
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
 mod overview;
 mod placeholder;
+mod terminal;
+mod workspace;
 
 /// Toast lifetime.
 const TOAST_TTL: Duration = Duration::from_millis(3200);
@@ -35,6 +38,8 @@ pub struct PageCx<'a> {
     pub theme: &'a Theme,
     /// Backend: `controller.call("method", &[args])` is the same dispatcher as the WebView JSON bridge.
     pub controller: &'a mut Controller,
+    /// Terminal sessions and pane layout shared by Workspace (opens panes) and Terminal (draws them).
+    pub term: &'a mut TermState,
     pub(super) navigate_to: &'a mut Option<String>,
     pub(super) toasts: &'a mut Toasts,
 }
@@ -82,6 +87,10 @@ pub trait Page {
     fn title(&self) -> &str;
     /// A phosphor glyph, e.g. `egui_phosphor::regular::SQUARES_FOUR`.
     fn icon(&self) -> &'static str;
+    /// `false`: the page gets the whole content rect and manages its own scrolling (Terminal, Workspace).
+    fn scrolls(&self) -> bool {
+        true
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PageCx);
 }
 
@@ -91,8 +100,8 @@ pub fn registry() -> Vec<Box<dyn Page>> {
     use placeholder::Placeholder;
     vec![
         Box::new(overview::Overview),
-        Box::new(Placeholder::new("workspace", "Workspace", ph::FOLDERS)),
-        Box::new(Placeholder::new("terminal", "Terminal", ph::TERMINAL_WINDOW)),
+        Box::new(workspace::Workspace::default()),
+        Box::new(terminal::Terminal::default()),
         Box::new(Placeholder::new("usage", "Claude Usage", ph::CHART_LINE_UP)),
         Box::new(Placeholder::new("grammar", "Grammar", ph::TEXT_AA).with_text_edit()),
         Box::new(Placeholder::new("translation", "Translation", ph::TRANSLATE)),
