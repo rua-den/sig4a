@@ -9,12 +9,14 @@ mod geom;
 mod live;
 mod model_setup;
 mod model_setup_path;
+mod native;
 mod quick_check;
 mod quick_check_transport;
 mod region;
 mod setup;
 mod setup_trust;
 mod win;
+mod window_ops;
 
 use api::Core;
 use geom::{MIN_H, MIN_W};
@@ -276,7 +278,7 @@ impl App {
         Self::live_token(value).is_some_and(|token| self.live_page.as_deref() == Some(token))
     }
 
-    fn call(&mut self, window: &Window, m: &str, a: &[Value]) -> Result<Value, String> {
+    fn call(&mut self, window: &dyn window_ops::WindowOps, m: &str, a: &[Value]) -> Result<Value, String> {
         let f = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0);
         let c = &self.core;
         Ok(match m {
@@ -322,7 +324,7 @@ impl App {
                     self.live_heartbeat = None;
                     self.live.stop(false);
                     self.model_setup.view_lost();
-                    win::set_topmost(self.hwnd, false);
+                    window.set_topmost(false);
                 }
                 self.live.call("live_state", &Value::Null)
             }
@@ -333,7 +335,7 @@ impl App {
                 Value::Null
             }
             "live_pin" if !self.quick_mode && self.live_page_matches(a.get(1)) => {
-                win::set_topmost(self.hwnd, a.first().and_then(Value::as_bool).unwrap_or(false));
+                window.set_topmost(a.first().and_then(Value::as_bool).unwrap_or(false));
                 Value::Bool(true)
             }
             "live_list" | "live_start" | "live_stop" | "live_pause" | "live_state" |
@@ -472,7 +474,7 @@ impl App {
             "save" => c.save(a.first().unwrap_or(&Value::Null)),
             "hide" => self.close(),
             "minimize" => {
-                window.set_minimized(true);
+                window.minimize();
                 Value::Null
             }
             "rect" => json!(win::rect(self.hwnd)),
@@ -610,12 +612,19 @@ fn main() {
     let Ok(paths) = cu_core::paths::Paths::from_env() else {
         std::process::exit(1);
     };
+    // The egui shell owns its own winit event loop: never build a tao loop in the same process.
+    if std::env::args().skip(1).any(|a| a == "--native") {
+        native::run(paths);
+        return;
+    }
     let quick = quick_tool();
     let quick_mode = quick.is_some();
     let startup_live = !quick_mode && std::env::args().nth(1).as_deref() == Some("--live-translate");
     let startup_ocr = quick.as_ref().is_some_and(|(tool, _)| tool == "ocr");
     let instance_class = if quick_mode { win::QUICK_CLASS } else { win::CLASS };
     if let Some(existing) = win::find_existing(instance_class) {
+        // A running native (egui) dashboard answers this probe itself; `focus` below would show its hidden stub.
+        if !quick_mode && native::activate_existing(existing, startup_live) { return; }
         if let Some((tool, text)) = quick.clone() {
             if let Ok(payload) = serde_json::to_vec(&[tool, text]) {
                 if win::send_quick(existing, &payload) { return; }
