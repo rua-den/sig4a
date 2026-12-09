@@ -7,6 +7,8 @@ use super::theme::Theme;
 use serde_json::{Map, Value};
 use std::time::{Duration, Instant};
 
+mod cleaner;
+mod disk;
 mod overview;
 mod placeholder;
 mod terminal;
@@ -107,7 +109,7 @@ pub fn registry() -> Vec<Box<dyn Page>> {
         Box::new(Placeholder::new("translation", "Translation", ph::TRANSLATE)),
         Box::new(Placeholder::new("ocr", "OCR", ph::SCAN)),
         Box::new(Placeholder::new("live", "Live Translate", ph::SUBTITLES)),
-        Box::new(Placeholder::new("cleaner", "Dọn ổ", ph::BROOM)),
+        Box::new(cleaner::Cleaner::default()),
         Box::new(Placeholder::new("localai", "Local AI", ph::CPU)),
         Box::new(Placeholder::new("settings", "Cài đặt", ph::GEAR_SIX)),
     ]
