@@ -17,6 +17,7 @@ impl Placeholder {
         Placeholder { id, title, icon, text_edit: None }
     }
 
+    #[allow(dead_code)] // the Grammar page no longer needs the IME probe
     pub fn with_text_edit(mut self) -> Self {
         self.text_edit = Some(String::new());
         self

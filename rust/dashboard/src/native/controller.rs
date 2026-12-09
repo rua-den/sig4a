@@ -74,6 +74,11 @@ impl Controller {
         Controller { app, window, snapshot: Arc::new(Value::Null), taken: None }
     }
 
+    /// Native window handle (0 in tests).
+    pub fn hwnd(&self) -> isize {
+        self.window.hwnd
+    }
+
     #[allow(dead_code)] // for pages that need direct `Core` access
     pub fn core(&self) -> &Core {
         &self.app.core

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod overview;
 mod placeholder;
 mod terminal;
+mod tools;
 mod workspace;
 
 /// Toast lifetime.
@@ -103,9 +104,9 @@ pub fn registry() -> Vec<Box<dyn Page>> {
         Box::new(workspace::Workspace::default()),
         Box::new(terminal::Terminal::default()),
         Box::new(Placeholder::new("usage", "Claude Usage", ph::CHART_LINE_UP)),
-        Box::new(Placeholder::new("grammar", "Grammar", ph::TEXT_AA).with_text_edit()),
-        Box::new(Placeholder::new("translation", "Translation", ph::TRANSLATE)),
-        Box::new(Placeholder::new("ocr", "OCR", ph::SCAN)),
+        Box::new(tools::Grammar::default()),
+        Box::new(tools::Translation::default()),
+        Box::new(tools::Ocr::default()),
         Box::new(Placeholder::new("live", "Live Translate", ph::SUBTITLES)),
         Box::new(Placeholder::new("cleaner", "Dọn ổ", ph::BROOM)),
         Box::new(Placeholder::new("localai", "Local AI", ph::CPU)),

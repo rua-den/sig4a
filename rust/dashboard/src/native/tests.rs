@@ -60,7 +60,7 @@ fn every_nav_item_opens_its_page() {
         // The page body shows its own heading (a plain label) next to the nav row.
         let labels = h.query_all_by_label(title.as_str()).count();
         assert!(labels >= 2 || matches!(*id, "workspace" | "terminal"), "page {title} did not render a heading ({labels} matches)");
-        if matches!(*id, "workspace" | "terminal") {
+        if matches!(*id, "workspace" | "terminal" | "grammar" | "translation" | "ocr") {
             continue; // real pages, covered by their own tests
         }
         if *id != "overview" {
@@ -149,14 +149,14 @@ fn text_edit_accepts_vietnamese_text_and_ime_commit() {
     assert!(app.select("grammar"));
     let mut h = harness(app);
     h.run();
-    let edit = h.get_by_role(Role::MultilineTextInput);
+    // Grammar page: the first multi-line box is the input, the second the result.
+    let edit = h.get_all_by_role(Role::MultilineTextInput).next().unwrap();
     edit.focus();
     h.run();
     h.event(egui::Event::Ime(egui::ImeEvent::Preedit { text: "viêt".into(), active_range_chars: None }));
     h.event(egui::Event::Ime(egui::ImeEvent::Commit("việt".into())));
     h.run();
-    h.get_by_role(Role::MultilineTextInput);
-    assert_eq!(h.get_by_role(Role::MultilineTextInput).value().as_deref(), Some("việt"));
+    assert_eq!(h.get_all_by_role(Role::MultilineTextInput).next().unwrap().value().as_deref(), Some("việt"));
 }
 
 // ---- Workspace and Terminal pages ----
