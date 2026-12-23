@@ -1,4 +1,4 @@
-# Claude–Codex Bridge 0.2 · Windows x64
+# Claude–Codex Bridge 0.2.1 · Windows x64
 
 Standalone Rust demo. No change to SIG4A or its workspace. The Windows receiver uses only the Rust standard library and Windows system APIs. No local Python runtime or admin rights required.
 

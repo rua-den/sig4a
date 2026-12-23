@@ -225,6 +225,8 @@ fn receive(stream: &mut TcpStream, key: &str) -> R<u16> {
     })
 }
 fn handle(mut s: TcpStream, key: &str, base: &Path) -> R<bool> {
+    // Winsock may inherit nonblocking mode from the polling listener.
+    s.set_nonblocking(false)?;
     let t = Some(Duration::from_secs(3));
     s.set_read_timeout(t)?;
     s.set_write_timeout(t)?;
@@ -237,7 +239,27 @@ fn handle(mut s: TcpStream, key: &str, base: &Path) -> R<bool> {
         "REJECTED"
     };
     let body = format!(r#"{{"status":"{msg}"}}"#);
-    let _=write!(s,"HTTP/1.1 {code} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+    let response=format!("HTTP/1.1 {code} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+    // Rejections can leave body bytes queued. Send FIN and discard a bounded
+    // remainder so closing the socket does not reset a valid HTTP reply.
+    if s.write_all(response.as_bytes()).is_ok() {
+        let _ = s.shutdown(std::net::Shutdown::Write);
+        let until = Instant::now() + Duration::from_millis(500);
+        let mut buf = [0; 1024];
+        let mut remaining = 8192;
+        while remaining > 0 {
+            let Some(wait) = until.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if wait.is_zero() || s.set_read_timeout(Some(wait)).is_err() {
+                break;
+            }
+            match s.read(&mut buf[..remaining.min(1024)]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => remaining -= n,
+            }
+        }
+    }
     result?;
     Ok(code == 202)
 }
@@ -252,11 +274,21 @@ fn selftest(base: &Path) -> R {
     ] {
         let mut client = TcpStream::connect(listener.local_addr()?)?;
         write!(client,"POST /demo HTTP/1.1\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}",body.len())?;
+        client.shutdown(std::net::Shutdown::Write)?;
         let accepted = handle(listener.accept()?.0, "test", base)?;
-        let mut line = [0; 12];
-        client.read_exact(&mut line)?;
+        let mut reply = String::new();
+        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        client
+            .read_to_string(&mut reply)
+            .map_err(|e| format!("HTTP {expected} response: {e}"))?;
+        let msg = if expected == 202 {
+            "APPLIED_PENDING_REVIEW"
+        } else {
+            "REJECTED"
+        };
         if accepted != (expected == 202)
-            || line.as_slice() != format!("HTTP/1.1 {expected}").as_bytes()
+            || !reply.starts_with(&format!("HTTP/1.1 {expected} "))
+            || !reply.ends_with(&format!(r#"{{"status":"{msg}"}}"#))
         {
             return Err("HTTP test failed".into());
         }
@@ -476,7 +508,7 @@ fn main() -> R {
         return dispatch(&op);
     }
     loop {
-        println!("\nClaude - Codex Bridge   |   0.2   |   DEMO ONLY\n1  Local test (Git, simulated review)\n2  Test real Codex review\n3  Start background receiver + generate prompt\n4  Latest delivery status\n5  Stop waiting receiver\n6  Open data folder\n0  Exit menu (receiver stays active)");
+        println!("\nClaude - Codex Bridge   |   0.2.1   |   DEMO ONLY\n1  Local test (Git, simulated review)\n2  Test real Codex review\n3  Start background receiver + generate prompt\n4  Latest delivery status\n5  Stop waiting receiver\n6  Open data folder\n0  Exit menu (receiver stays active)");
         let op = read()?;
         if op.is_empty() || op == "0" {
             return Ok(());
